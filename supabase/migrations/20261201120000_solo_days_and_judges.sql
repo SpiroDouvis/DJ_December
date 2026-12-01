@@ -51,11 +51,13 @@ begin
     alter table sandbox.solo_days enable row level security;
     alter table sandbox.judge_days enable row level security;
 
+    -- Cascade also empties any other sandbox table that points at these (like
+    -- the reactions table from the emotes PR), whichever migration ran last.
     create or replace function sandbox.reset() returns void
     language sql set search_path = '' as $fn$
       truncate sandbox.settings, sandbox.availability, sandbox.day_themes, sandbox.themes,
         sandbox.solo_days, sandbox.judge_days,
-        sandbox.ratings, sandbox.submissions, sandbox.songs, sandbox.players;
+        sandbox.ratings, sandbox.submissions, sandbox.songs, sandbox.players cascade;
     $fn$;
 
     revoke all on sandbox.solo_days, sandbox.judge_days from public, anon, authenticated;
