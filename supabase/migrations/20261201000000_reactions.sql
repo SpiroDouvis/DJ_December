@@ -64,9 +64,10 @@ alter table sandbox.reactions enable row level security;
 revoke all on sandbox.reactions from public, anon, authenticated;
 grant all on sandbox.reactions to service_role;
 
--- Wiping the sandbox now clears reactions too.
+-- Wiping the sandbox now clears reactions too. Cascade also clears any other
+-- sandbox table that points at these, whichever order migrations are run in.
 create or replace function sandbox.reset() returns void
 language sql set search_path = '' as $$
   truncate sandbox.settings, sandbox.availability, sandbox.day_themes, sandbox.themes,
-    sandbox.reactions, sandbox.ratings, sandbox.submissions, sandbox.songs, sandbox.players;
+    sandbox.reactions, sandbox.ratings, sandbox.submissions, sandbox.songs, sandbox.players cascade;
 $$;
