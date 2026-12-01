@@ -22,6 +22,20 @@ export type Rating = {
   score: number;
 };
 
+/** One spin of the gambling wheel, taken after a day has its winner. */
+export type Spin = {
+  playerId: string;
+  /** The day the spin was for. A win adds 1 to this day's score. */
+  date: GameDate;
+  won: boolean;
+  /** For a loss, the day whose song loses 1 point; null for a win. */
+  penaltyDate: GameDate | null;
+  /** When it was spun, as an ISO timestamp. Wins are applied in this order. */
+  at: string;
+};
+
+/** The wheel's odds: 3 in 10 spins win. */
+export const SPIN_WIN_PERCENT = 30;
 /**
  * What an admin set up for a day on the calendar. A solo day has one player as
  * the only rater, and that player sends no song. A guest judge day has one or
@@ -51,6 +65,8 @@ export type GameState = {
   submissions: Submission[];
   ratings: Rating[];
   specials: Map<GameDate, DaySpecial>;
+  /** Gambling wheel spins. */
+  spins?: Spin[];
 };
 
 /**
@@ -79,7 +95,7 @@ export function soloDays(specials: Map<GameDate, DaySpecial>): Map<GameDate, str
 
 /** Plays out a day with its solo or guest judge setup. */
 export function outcomeOn(state: GameState, date: GameDate): DayOutcome {
-  return dayOutcome(date, state.players, state.submissions, state.ratings, votingOn(date, state));
+  return dayOutcome(date, state.players, state.submissions, state.ratings, votingOn(date, state), state.spins ?? []);
 }
 
 export const MIN_SCORE = 1;
@@ -127,8 +143,10 @@ export function owedDates(
 
 export type SongResult = {
   submission: Submission;
-  /** The song's score: the sum of its ratings, or their average on guest judge days. */
+  /** Points from ratings (summed, or averaged on guest judge days) plus any adjustment. This ranks songs. */
   total: number;
+  /** Points added or taken off on top of the ratings, e.g. -1 for a lost spin. */
+  adjustment: number;
   /** Rank 1 is the best; tied songs share a rank. */
   rank: number;
 };
@@ -167,6 +185,8 @@ export function roundStatus(
   allSubmissions: Submission[],
   allRatings: Rating[],
   scoring: Scoring = "total",
+  /** Points to add to each player's song score, by player id. */
+  adjustments: Map<string, number> = new Map(),
 ): RoundStatus {
   const submitterIds = new Set(submitters.map((p) => p.id));
   const raterIds = new Set(raters.map((p) => p.id));
@@ -197,7 +217,12 @@ export function roundStatus(
     const totals = submissions.map((submission) => {
       const mine = ratings.filter((r) => r.submissionId === submission.id);
       const sum = mine.reduce((total, r) => total + r.score, 0);
-      return { submission, total: scoring === "average" && mine.length > 0 ? sum / mine.length : sum };
+      const adjustment = adjustments.get(submission.playerId) ?? 0;
+      return {
+        submission,
+        adjustment,
+        total: (scoring === "average" && mine.length > 0 ? sum / mine.length : sum) + adjustment,
+      };
     });
     totals.sort((a, b) => b.total - a.total);
     results = totals.map((t) => ({
@@ -232,10 +257,30 @@ export type DayOutcome = {
   rounds: RoundStatus[];
   /** The round still being played, or the last one if the day is decided. */
   current: RoundStatus;
-  /** The winning song once the day is decided, else null. */
+  /**
+   * The day's winning song once it's decided, after the gambling wheel: a won
+   * spin can hand the day to someone else. Null until the day is decided.
+   */
   winner: Submission | null;
   /** Normal, solo or guest judge day. */
   voting: DayVoting;
+  /** Who won on ratings (and tiebreaks), before anyone spun. */
+  roundWinner: Submission | null;
+  /** The day's final scores once it's decided, highest first; empty until then. */
+  standings: Standing[];
+  /** Spins taken for this day, oldest first. */
+  spins: Spin[];
+  /** Points each player lost on this day from spins lost on earlier days, by player id. */
+  penalties: Map<string, number>;
+};
+
+export type Standing = {
+  submission: Submission;
+  /** The main round's total, including any penalty from an earlier lost spin. */
+  base: number;
+  /** +1 if the player won a spin for this day. */
+  bonus: number;
+  score: number;
 };
 
 /**
@@ -253,6 +298,7 @@ export function dayOutcome(
   allSubmissions: Submission[],
   allRatings: Rating[],
   voting: DayVoting = NORMAL_DAY,
+  allSpins: Spin[] = [],
 ): DayOutcome {
   const players = playersInDay(date, allPlayers);
   const rounds: RoundStatus[] = [];
@@ -261,8 +307,23 @@ export function dayOutcome(
   let submitters = voting.kind === "solo" ? players.filter((p) => p.id !== voting.player.id) : players;
   let raters = fixedRaters ?? players;
 
+  // Spins lost on earlier days cost a point here, in the main round only.
+  const penalties = new Map<string, number>();
+  for (const s of allSpins) {
+    if (!s.won && s.penaltyDate === date) penalties.set(s.playerId, (penalties.get(s.playerId) ?? 0) - 1);
+  }
+
   for (let round = 1; round <= MAX_ROUNDS; round++) {
-    const status = roundStatus(date, round, submitters, raters, allSubmissions, allRatings, scoring);
+    const status = roundStatus(
+      date,
+      round,
+      submitters,
+      raters,
+      allSubmissions,
+      allRatings,
+      scoring,
+      round === 1 ? penalties : undefined,
+    );
     rounds.push(status);
     if (!status.revealed || status.leaders.length < 2) break;
 
@@ -274,8 +335,81 @@ export function dayOutcome(
   }
 
   const current = rounds.at(-1)!;
-  const winner = current.revealed && current.leaders.length === 1 ? current.leaders[0] : null;
-  return { date, players, rounds, current, winner, voting };
+  const roundWinner = current.revealed && current.leaders.length === 1 ? current.leaders[0] : null;
+  const spins = allSpins.filter((s) => s.date === date).sort((a, b) => a.at.localeCompare(b.at));
+  const { winner, standings } = roundWinner
+    ? applySpins(roundWinner, rounds[0].results ?? [], spins)
+    : { winner: null, standings: [] };
+  return { date, players, rounds, current, winner, roundWinner, standings, spins, penalties, voting };
+}
+
+/**
+ * Plays a decided day's won spins in the order they were spun. Each adds 1 to
+ * the spinner's main-round score, and takes the day if it puts them strictly
+ * ahead of whoever holds it at that moment. Matching the holder isn't enough.
+ */
+function applySpins(
+  roundWinner: Submission,
+  mainResults: SongResult[],
+  spins: Spin[],
+): { winner: Submission; standings: Standing[] } {
+  const byPlayer = new Map<string, Standing>(
+    mainResults.map((r) => [r.submission.playerId, { submission: r.submission, base: r.total, bonus: 0, score: r.total }]),
+  );
+  let holder = byPlayer.get(roundWinner.playerId);
+  for (const spin of spins) {
+    const row = byPlayer.get(spin.playerId);
+    if (!spin.won || !row || row.bonus > 0) continue;
+    row.bonus = 1;
+    row.score = row.base + 1;
+    if (holder && row !== holder && row.score > holder.score) holder = row;
+  }
+  // A tiebreak winner keeps a main-round tie, so the holder sorts first among equals.
+  const standings = [...byPlayer.values()].sort((a, b) => b.score - a.score || (a === holder ? -1 : b === holder ? 1 : 0));
+  // The tiebreak winner's main-round song stands in for them when they keep the day.
+  const winner = holder && holder.submission.playerId !== roundWinner.playerId ? holder.submission : roundWinner;
+  return { winner, standings };
+}
+
+/**
+ * Where a player stands with the wheel for one day. They can spin once the day
+ * has its winner, if they sent a song that day, haven't spun for it yet, and a
+ * later day in the season hasn't had its results yet (a loss costs a point
+ * there, so with no such day there's nothing to bet).
+ */
+export type SpinChance =
+  | { kind: "not-yet" }
+  | { kind: "not-playing" }
+  | { kind: "spun"; spin: Spin }
+  | { kind: "no-stakes" }
+  | { kind: "can-spin"; penaltyDate: GameDate };
+
+export function spinChance(
+  playerId: string,
+  outcome: DayOutcome,
+  /** The day a loss would land on: see penaltyDateFor. */
+  penaltyDate: GameDate | null,
+): SpinChance {
+  if (!outcome.roundWinner) return { kind: "not-yet" };
+  const spin = outcome.spins.find((s) => s.playerId === playerId);
+  if (spin) return { kind: "spun", spin };
+  if (!outcome.standings.some((s) => s.submission.playerId === playerId)) return { kind: "not-playing" };
+  if (!penaltyDate) return { kind: "no-stakes" };
+  return { kind: "can-spin", penaltyDate };
+}
+
+/**
+ * The day a spin lost on `date` costs a point on: the next season day whose
+ * main round hasn't been revealed. Usually that's tomorrow. Null when every
+ * later day is already out, or `date` is the season's last day.
+ */
+export function penaltyDateFor(
+  date: GameDate,
+  seasonDays: GameDate[],
+  today: GameDate,
+  mainRoundRevealed: (date: GameDate) => boolean,
+): GameDate | null {
+  return seasonDays.find((d) => d > date && (d > today || !mainRoundRevealed(d))) ?? null;
 }
 
 /** The main round of a day, as before tiebreaks existed. */

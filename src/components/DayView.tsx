@@ -1,18 +1,27 @@
 import Link from "next/link";
-import type { Game, Me } from "@/lib/data";
-import { formatScore, outcomeOn, shuffledForDisplay, type DayOutcome, type DayVoting, type RoundStatus } from "@/lib/game";
+import { outcomeOf, penaltyDateIn, type Game, type Me } from "@/lib/data";
+import {
+  formatScore,
+  shuffledForDisplay,
+  spinChance,
+  SPIN_WIN_PERCENT,
+  type DayOutcome,
+  type DayVoting,
+  type RoundStatus,
+} from "@/lib/game";
 import { dayHref } from "@/lib/calendar";
 import { hallOfFame } from "@/lib/hallOfFame";
 import { formatDate } from "@/lib/time";
-import { Award, Gavel, Headphones, Hourglass, Trophy } from "lucide-react";
+import { Award, Dices, Gavel, Headphones, Hourglass, Trophy } from "lucide-react";
 import { ResultBanner, RevealRow, RevealRows, Stagger, StaggerItem, ThemeReveal } from "./motion";
 import { RatingForm } from "./RatingForm";
 import { SongCard } from "./SongCard";
 import { SongEmotes } from "./SongEmotes";
+import { SpinWheel } from "./SpinWheel";
 import { WinConfetti } from "./WinConfetti";
 import { Badge } from "./ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
-import { Table, TableHead, TableHeader, TableRow } from "./ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
 export const names = (list: string[]) =>
   list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
@@ -183,7 +192,8 @@ export function RoundResults({
   const score = (raterId: string, submissionId: string) =>
     game.ratings.find((r) => r.raterId === raterId && r.submissionId === submissionId)?.score;
   const tie = status.leaders.length > 1;
-  const isWinningRound = outcome.winner !== null && outcome.current === status;
+  const isWinningRound = outcome.roundWinner !== null && outcome.current === status;
+  const stolen = outcome.winner && outcome.roundWinner && outcome.winner.playerId !== outcome.roundWinner.playerId;
   const famous = new Set(
     hallOfFame([outcome], game.ratings)
       .filter((e) => e.round === status.round)
@@ -204,6 +214,12 @@ export function RoundResults({
       {tie ? (
         <ResultBanner kind="tie">
           Tie between {names(status.leaders.map((s) => nameOf(s.playerId)))}. On to a tiebreak!
+        </ResultBanner>
+      ) : isWinningRound && stolen ? (
+        <ResultBanner kind="tie">
+          {nameOf(status.leaders[0].playerId)} topped the ratings
+          {status.round > 1 ? " after a tiebreak" : ""}, but {nameOf(outcome.winner!.playerId)} stole the day on the
+          wheel.
         </ResultBanner>
       ) : isWinningRound ? (
         <>
@@ -255,7 +271,17 @@ export function RoundResults({
                     )}
                   </td>
                 ))}
-                <td className="px-3 py-2.5 font-mono font-bold tabular-nums text-violet-200">{formatScore(r.total)}</td>
+                <td className="px-3 py-2.5 font-mono font-bold whitespace-nowrap tabular-nums text-violet-200">
+                  {formatScore(r.total)}
+                  {r.adjustment ? (
+                    <span
+                      className="ml-1.5 text-xs font-medium text-red-300"
+                      title="Lost a spin on the wheel the day before"
+                    >
+                      ({r.adjustment} spin)
+                    </span>
+                  ) : null}
+                </td>
               </RevealRow>
             );
           })}
@@ -264,6 +290,7 @@ export function RoundResults({
       <CardDescription>
         Columns show the rating each {outcome.voting.kind === "judges" ? "guest judge" : "player"} gave
         {average ? ", and songs are ranked by the judges' average" : ""}.
+        {results.some((r) => r.adjustment) ? " A lost spin on the wheel takes 1 off the next song's score." : ""}
       </CardDescription>
 
       <Stagger className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -296,14 +323,111 @@ export function RoundResults({
   );
 }
 
-/** Every round of a day: the round still in play first, then results newest first. */
+/**
+ * The gambling wheel for a decided day: everyone's final score after spins, and
+ * the wheel itself for a player who can spin or already has.
+ */
+export function GambleCard({ game, me, outcome }: { game: Game; me: Me; outcome: DayOutcome }) {
+  if (!outcome.roundWinner || !outcome.winner) return null;
+  const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
+  const chance = spinChance(me.id, outcome, penaltyDateIn(game, outcome.date));
+  const spinOf = (playerId: string) => outcome.spins.find((s) => s.playerId === playerId);
+  const stolen = outcome.winner.playerId !== outcome.roundWinner.playerId;
+  const anySpins = outcome.spins.length > 0;
+
+  return (
+    <Card className={chance.kind === "can-spin" ? "border-gold/50 glow" : undefined}>
+      <CardHeader>
+        <CardTitle>
+          <Dices className="size-5 text-gold" aria-hidden />
+          {formatDate(outcome.date)} gamble
+        </CardTitle>
+        <CardDescription>
+          Everyone who sent a song can spin once. {SPIN_WIN_PERCENT}% of spins add 1 to that day&apos;s score, and
+          beating whoever holds the day takes it. The rest cost 1 point on your next song.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5">
+        {stolen ? (
+          <>
+            <ResultBanner kind="win">
+              {nameOf(outcome.winner.playerId)} stole {formatDate(outcome.date)} from{" "}
+              {nameOf(outcome.roundWinner.playerId)} with a lucky spin!
+            </ResultBanner>
+            <WinConfetti id={`${outcome.date}:stolen:${outcome.winner.playerId}`} />
+          </>
+        ) : null}
+
+        {chance.kind === "can-spin" || chance.kind === "spun" ? (
+          <SpinWheel
+            key={outcome.date}
+            date={outcome.date}
+            penaltyDate={chance.kind === "can-spin" ? chance.penaltyDate : null}
+            spun={chance.kind === "spun" ? { won: chance.spin.won, penaltyDate: chance.spin.penaltyDate } : null}
+          />
+        ) : chance.kind === "no-stakes" ? (
+          <p className="text-sm text-muted-foreground">
+            The wheel is closed for you here: every later day&apos;s results are already out, so there&apos;s no next
+            song to bet.
+          </p>
+        ) : null}
+
+        {anySpins || stolen ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Player</TableHead>
+                <TableHead>Ratings</TableHead>
+                <TableHead>Spin</TableHead>
+                <TableHead>Final</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {outcome.standings.map((s) => {
+                const spin = spinOf(s.submission.playerId);
+                const holds = s.submission.playerId === outcome.winner!.playerId;
+                return (
+                  <TableRow key={s.submission.id} data-state={holds ? "winner" : undefined} className="data-[state=winner]:bg-primary/15">
+                    <TableCell className="whitespace-nowrap">
+                      {holds ? <Trophy className="mr-1 inline size-3.5 text-gold" aria-label="Day winner" /> : null}
+                      {nameOf(s.submission.playerId)}
+                    </TableCell>
+                    <TableCell className="font-mono tabular-nums">{formatScore(s.base)}</TableCell>
+                    <TableCell>
+                      {!spin ? (
+                        <span className="text-muted-foreground">Not yet</span>
+                      ) : spin.won ? (
+                        <Badge variant="gold">+1</Badge>
+                      ) : (
+                        <Badge variant="destructive">−1 on {spin.penaltyDate ? formatDate(spin.penaltyDate) : "next day"}</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="font-mono font-bold tabular-nums text-violet-200">{formatScore(s.score)}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        ) : (
+          <p className="text-sm text-muted-foreground">Nobody has spun yet.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Every round of a day: the round still in play first, then results newest first, with the gamble after the deciding round. */
 export function DayView({ game, me, date }: { game: Game; me: Me; date: string }) {
-  const outcome = outcomeOn(game, date);
+  const outcome = outcomeOf(game, date);
+  const rounds = [...outcome.rounds].reverse();
   return (
     <>
-      {[...outcome.rounds].reverse().map((status) =>
+      {rounds.map((status, i) =>
         status.revealed ? (
-          <RoundResults key={status.round} game={game} me={me} status={status} outcome={outcome} />
+          <div key={status.round} className="contents">
+            <RoundResults game={game} me={me} status={status} outcome={outcome} />
+            {i === 0 ? <GambleCard game={game} me={me} outcome={outcome} /> : null}
+          </div>
         ) : (
           <OpenRound key={status.round} game={game} me={me} status={status} voting={outcome.voting} />
         ),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { FlaskConical, Music, Star, Wand2 } from "lucide-react";
+import { Dices, FlaskConical, Music, Star, Wand2 } from "lucide-react";
 import type { FormState } from "@/app/actions";
 import { simulate, startTestRound } from "@/app/test-actions";
 import { FormMessage } from "./FormMessage";
@@ -84,6 +84,14 @@ export function SimulateForm({ players }: { players: { id: string; name: string 
             <option value="same">Everyone gives 7 (forces ties)</option>
           </NativeSelect>
         </Label>
+        <Label>
+          Wheel spins
+          <NativeSelect name="odds" defaultValue="real">
+            <option value="real">Real odds (30% win)</option>
+            <option value="win">Everyone wins</option>
+            <option value="lose">Everyone loses</option>
+          </NativeSelect>
+        </Label>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" name="what" value="both" disabled={pending}>
@@ -97,6 +105,10 @@ export function SimulateForm({ players }: { players: { id: string; name: string 
         <Button type="submit" name="what" value="ratings" variant="secondary" disabled={pending}>
           <Star />
           Only ratings
+        </Button>
+        <Button type="submit" name="what" value="spins" variant="secondary" disabled={pending}>
+          <Dices />
+          Spin the wheel
         </Button>
       </div>
       <FormMessage state={state} />

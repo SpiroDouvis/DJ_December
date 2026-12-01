@@ -4,11 +4,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authClient, dataClient } from "./supabase/server";
 import { adminEmails } from "./supabase/env";
-import { soloDays, type DaySpecial, type Player, type Rating, type Submission } from "./game";
+import { outcomeOn, penaltyDateFor, soloDays, type DayOutcome, type DaySpecial, type Player, type Rating, type Spin, type Submission } from "./game";
 import type { Service } from "./music";
 import type { Reaction } from "./reactions";
 import type { DayThemeRow, ThemeRow } from "./themes";
-import { gameDateOf, openDates, seasonFromEnv, type GameDate, type Season } from "./time";
+import { gameDateOf, openDates, seasonDates, seasonFromEnv, type GameDate, type Season } from "./time";
 
 export type PlayerRow = {
   id: string;
@@ -165,6 +165,8 @@ export type Game = {
   solo: Map<GameDate, string>;
   submissions: Submission[];
   ratings: Rating[];
+  /** Every gambling wheel spin. */
+  spins: Spin[];
   songs: Map<string, Song>;
   /** Each day's theme, past and future: everyone sees them on the calendar. Days without one aren't in it. */
   themes: Map<GameDate, string>;
@@ -186,6 +188,27 @@ async function loadReactions(): Promise<Reaction[]> {
     throw error;
   }
   return data.map((r) => ({ submissionId: r.submission_id, playerId: r.player_id, emote: r.emote }));
+}
+
+/**
+ * Every gambling wheel spin. Before the spins migration has been run the table
+ * doesn't exist, so that reads as no spins rather than breaking every page.
+ */
+async function loadSpins(): Promise<Spin[]> {
+  const { data, error } = await (await gameDb())
+    .from("spins")
+    .select("player_id, game_date, won, penalty_date, created_at");
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") return [];
+    throw error;
+  }
+  return data.map((s) => ({
+    playerId: s.player_id,
+    date: s.game_date,
+    won: s.won,
+    penaltyDate: s.penalty_date,
+    at: s.created_at,
+  }));
 }
 
 async function loadDayThemes(): Promise<Map<GameDate, DayThemeRow>> {
@@ -217,10 +240,11 @@ async function loadSpecials(): Promise<Map<GameDate, DaySpecial>> {
 /** Everything in the game. A season is at most a few thousand rows, so we load it all. */
 export async function loadGame(): Promise<Game> {
   const db = await gameDb();
-  const [players, submissions, ratings, songs, pool, dayThemeRows, specials, reactions] = await Promise.all([
+  const [players, submissions, ratings, spins, songs, pool, dayThemeRows, specials, reactions] = await Promise.all([
     db.from("players").select("*").order("display_name"),
     db.from("submissions").select("id, player_id, game_date, round, song_id"),
     db.from("ratings").select("submission_id, rater_id, score"),
+    loadSpins(),
     db.from("songs").select("id, title, artist, artwork_url, spotify_url, apple_music_url"),
     db.from("themes").select("id, text, submitted_by, created_at").order("created_at", { ascending: false }),
     loadDayThemes(),
@@ -270,6 +294,7 @@ export async function loadGame(): Promise<Game> {
       raterId: r.rater_id,
       score: Number(r.score),
     })),
+    spins,
     songs: new Map(
       songs.data!.map((s) => [
         s.id,
@@ -284,4 +309,14 @@ export async function loadGame(): Promise<Game> {
       ]),
     ),
   };
+}
+
+/** How a day plays out, with its solo or guest judge setup and the gambling wheel's spins counted. */
+export function outcomeOf(game: Game, date: GameDate): DayOutcome {
+  return outcomeOn(game, date);
+}
+
+/** The day a spin lost on `date` would cost a point on, or null if none is left. */
+export function penaltyDateIn(game: Game, date: GameDate): GameDate | null {
+  return penaltyDateFor(date, seasonDates(game.season), game.today, (d) => outcomeOf(game, d).rounds[0].revealed);
 }
