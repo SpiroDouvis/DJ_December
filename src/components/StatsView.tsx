@@ -12,7 +12,7 @@ const fmt = (n: number | null) => (n === null ? "—" : n.toFixed(1));
 const heat = (avg: number) => ({ backgroundColor: `oklch(0.6 0.22 300 / ${Math.max(0.05, (avg - 1) / 9) * 0.55})` });
 
 export function StatsView({ game }: { game: Game }) {
-  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings));
+  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings, game.spins));
   const stats = computeStats(game.players, outcomes, game.ratings);
   const people = stats.players.map((s) => s.player);
 

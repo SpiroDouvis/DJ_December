@@ -21,7 +21,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
   const cellFor = (date: string): CalendarCell => {
     const opened = date <= game.today;
-    const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings) : null;
+    const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings, game.spins) : null;
     const owes = outcome ? owesOn(outcome, me.id) : { song: false, ratings: 0 };
     const flag = dayFlag(date, game.today, owes);
     const queued = game.submissions.filter((s) => s.date === date && s.round === 1);

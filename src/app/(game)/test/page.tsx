@@ -270,7 +270,8 @@ async function RunningRound() {
           </CardTitle>
           <CardDescription>
             Sends the songs players owe on every open day (stand-in songs that link to a Spotify search) and gives the
-            ratings they owe. Run it again after a tie to play the tiebreak.
+            ratings they owe. Run it again after a tie to play the tiebreak. Spin the wheel has them take their gamble
+            spins on every decided day, with the real odds or a forced result.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -299,11 +300,17 @@ async function RunningRound() {
               </TableHeader>
               <TableBody>
                 {[...game.open].reverse().map((date) => {
-                  const o = dayOutcome(date, game.players, game.submissions, game.ratings);
+                  const o = dayOutcome(date, game.players, game.submissions, game.ratings, game.spins);
                   const c = o.current;
                   const label = c.round > 1 ? `Tiebreak ${c.round - 1}: ` : "";
+                  const stolen = o.winner && o.roundWinner && o.winner.playerId !== o.roundWinner.playerId;
+                  const spins = o.spins.length
+                    ? ` · spins: ${o.spins.map((s) => `${nameOf(s.playerId)} ${s.won ? "+1" : "−1"}`).join(", ")}`
+                    : "";
                   const status = o.winner
-                    ? `${nameOf(o.winner.playerId)} won${o.rounds.length > 1 ? " after a tiebreak" : ""}`
+                    ? `${nameOf(o.winner.playerId)} won${o.rounds.length > 1 ? " after a tiebreak" : ""}${
+                        stolen ? ` (stolen from ${nameOf(o.roundWinner!.playerId)} on the wheel)` : ""
+                      }${spins}`
                     : c.missingSongs.length > 0
                       ? `${label}waiting on songs from ${c.missingSongs.map((p) => p.name).join(", ")}`
                       : c.ratingsLeft.length > 0

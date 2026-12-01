@@ -73,7 +73,8 @@ export function computeStats(players: Player[], outcomes: DayOutcome[], ratings:
       player,
       wins: outcomes.filter((o) => o.winner?.playerId === player.id).length,
       songs: mine.length,
-      pointsReceived: mine.reduce((sum, r) => sum + r.total, 0),
+      // Points from ratings only: a lost spin's penalty isn't a rating.
+      pointsReceived: mine.reduce((sum, r) => sum + r.total - r.adjustment, 0),
       avgReceived: avg(
         received.reduce((sum, r) => sum + r.score, 0),
         received.length,

@@ -1,9 +1,10 @@
 "use server";
 
+import { randomInt } from "node:crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { gameClock, gameDb, loadGame, requireAdmin, requireMe } from "@/lib/data";
-import { dayOutcome, isValidScore, owedDates } from "@/lib/game";
+import { gameClock, gameDb, loadGame, outcomeOf, penaltyDateIn, requireAdmin, requireMe } from "@/lib/data";
+import { dayOutcome, isValidScore, owedDates, spinChance, SPIN_WIN_PERCENT } from "@/lib/game";
 import { resolveSong, SongLinkError } from "@/lib/music";
 import { gameChanged } from "@/lib/live";
 import { authClient } from "@/lib/supabase/server";
@@ -60,7 +61,7 @@ export async function submitSong(_prev: FormState, form: FormData): Promise<Form
     }
   } else {
     if (!game.open.includes(date)) return { error: "Unknown day." };
-    const current = dayOutcome(date, game.players, game.submissions, game.ratings).current;
+    const current = dayOutcome(date, game.players, game.submissions, game.ratings, game.spins).current;
     if (current.round !== round || !current.submitters.some((p) => p.id === me.id)) {
       return { error: `You're not in that tiebreak.` };
     }
@@ -122,7 +123,7 @@ export async function rateSong(form: FormData) {
   const submission = game.submissions.find((s) => s.id === submissionId);
   if (!submission) throw new Error("That song isn't in the game.");
   if (submission.playerId === me.id) throw new Error("You can't rate your own song.");
-  const outcome = dayOutcome(submission.date, game.players, game.submissions, game.ratings);
+  const outcome = dayOutcome(submission.date, game.players, game.submissions, game.ratings, game.spins);
   const status = outcome.rounds.find((r) => r.round === submission.round);
   if (!status) throw new Error("That round isn't being played.");
   if (!status.raters.some((p) => p.id === me.id)) throw new Error("You don't rate this round.");
@@ -135,6 +136,63 @@ export async function rateSong(form: FormData) {
       { onConflict: "submission_id,rater_id" },
     );
   if (error) throw error;
+  await gameChanged();
+}
+
+export type SpinResult =
+  | { error: string }
+  | { won: boolean; penaltyDate: string | null; tookTheDay: boolean };
+
+/**
+ * Spins the gambling wheel for a decided day. The server picks the result, so
+ * nothing the browser sends can change the odds. It doesn't announce the change
+ * yet: the spinner's page would show the result before the wheel stops. The
+ * wheel calls spinLanded once it does.
+ */
+export async function spinWheel(date: string): Promise<SpinResult> {
+  const me = await requireMe();
+  if (!isGameDate(date)) return { error: "Unknown day." };
+  const game = await loadGame();
+  if (!game.open.includes(date)) return { error: "That day hasn't been played." };
+  const chance = spinChance(me.id, outcomeOf(game, date), penaltyDateIn(game, date));
+  switch (chance.kind) {
+    case "not-yet":
+      return { error: "The wheel opens once the day has its winner." };
+    case "not-playing":
+      return { error: "Only players who sent a song that day can spin." };
+    case "spun":
+      return { error: "You've already spun for that day." };
+    case "no-stakes":
+      return { error: "Every later day's results are out, so there's nothing left to bet." };
+  }
+
+  const won = randomInt(100) < SPIN_WIN_PERCENT;
+  const penaltyDate = won ? null : chance.penaltyDate;
+  const { data: saved, error } = await (await gameDb())
+    .from("spins")
+    .insert({ player_id: me.id, game_date: date, won, penalty_date: penaltyDate })
+    .select("created_at")
+    .single();
+  if (error) {
+    if (error.code === "23505") return { error: "You've already spun for that day." };
+    throw error;
+  }
+
+  const after = outcomeOf(
+    { ...game, spins: [...game.spins, { playerId: me.id, date, won, penaltyDate, at: saved.created_at }] },
+    date,
+  );
+  const before = outcomeOf(game, date);
+  return {
+    won,
+    penaltyDate,
+    tookTheDay: after.winner?.playerId === me.id && before.winner?.playerId !== me.id,
+  };
+}
+
+/** Tells every open page about a spin, once the spinner's wheel has stopped. */
+export async function spinLanded() {
+  await requireMe();
   await gameChanged();
 }
 

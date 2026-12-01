@@ -8,7 +8,8 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { FormState } from "@/app/actions";
-import { loadGame, requireRealAdmin, testRound, TEST_COOKIE } from "@/lib/data";
+import { loadGame, outcomeOf, penaltyDateIn, requireRealAdmin, testRound, TEST_COOKIE } from "@/lib/data";
+import { spinChance, SPIN_WIN_PERCENT } from "@/lib/game";
 import {
   FAKE_NAMES,
   MAX_TEST_DAYS,
@@ -263,10 +264,12 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
         : game.players.filter((p) => p.id === who).map((p) => p.id);
   if (ids.length === 0) return { error: "Pick who to fill in for." };
 
+  if (what === "spins") return simulateSpins(ids, String(form.get("odds") ?? "real"));
+
   let songs = 0;
   let ratings = 0;
   if (what === "songs" || what === "both") {
-    const planned = planSongs(ids, game.open, game.players, game.submissions, game.ratings);
+    const planned = planSongs(ids, game.open, game.players, game.submissions, game.ratings, game.spins);
     if (planned.length > 0) {
       const { data: songRows, error: songError } = await db
         .from("songs")
@@ -290,7 +293,7 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
     }
   }
   if (what === "ratings" || what === "both") {
-    const planned = planRatings(ids, game.open, game.players, game.submissions, game.ratings);
+    const planned = planRatings(ids, game.open, game.players, game.submissions, game.ratings, game.spins);
     if (planned.length > 0) {
       const { error } = await db.from("ratings").insert(
         planned.map((p) => ({ submission_id: p.submissionId, rater_id: p.raterId, score: simulatedScore(mode) })),
@@ -308,3 +311,34 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
   return { ok: `Filled in ${parts.filter(Boolean).join(" and ")}.` };
 }
 
+
+/**
+ * Has the given players take every gamble spin open to them, on every decided
+ * test day. "real" uses the real odds; "win" and "lose" force the result.
+ */
+async function simulateSpins(ids: string[], odds: string): Promise<FormState> {
+  const game = await loadGame();
+  let won = 0;
+  let lost = 0;
+  for (const date of game.open) {
+    const outcome = outcomeOf(game, date);
+    const penalty = penaltyDateIn(game, date);
+    for (const id of ids) {
+      const chance = spinChance(id, outcome, penalty);
+      if (chance.kind !== "can-spin") continue;
+      const win = odds === "win" ? true : odds === "lose" ? false : randomInt(100) < SPIN_WIN_PERCENT;
+      // One at a time, so each spin gets its own timestamp and wins apply in order.
+      const { error } = await sandbox()
+        .from("spins")
+        .insert({ player_id: id, game_date: date, won: win, penalty_date: win ? null : chance.penaltyDate });
+      if (error) throw error;
+      if (win) won++;
+      else lost++;
+    }
+  }
+  revalidatePath("/", "layout");
+  if (won + lost === 0) {
+    return { ok: "Nobody had a spin to take: spins open once a day has its winner, one per player." };
+  }
+  return { ok: `Spun ${won + lost} ${won + lost === 1 ? "time" : "times"}: ${won} won, ${lost} lost.` };
+}

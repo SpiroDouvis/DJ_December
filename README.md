@@ -19,6 +19,14 @@ the highest total wins the day.
   the other players rate them. If everyone tied, the round repeats with everyone. Tiebreaks
   repeat until there's one winner.
 
+- Once a day has its winner, everyone who sent a song can spin the gambling wheel once for
+  that day. The server picks the result: 30% of spins add 1 to that day's score, and if that
+  puts the spinner strictly ahead of whoever holds the day, they take it (wins count in the
+  order they're spun, so drawing level isn't enough). The other 70% take 1 off the player's
+  next song, on the next day whose results aren't out yet (usually tomorrow), which can change
+  who wins or ties that day. There are no spins on the season's last day, since there's no
+  next song to bet. The Test tab can spin for fake players, with real or forced odds.
+
 - Themes come from the pool of ideas players add on the Ideas page. Admins assign them to
   days on the Calendar, by dragging ideas onto days or tapping a day and picking from a
   list. Only days an admin themes have a theme, and everyone can see them ahead of time.

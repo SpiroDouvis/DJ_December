@@ -5,10 +5,10 @@ import { SubmitSongForm } from "@/components/SubmitSongForm";
 import { Stagger, StaggerItem } from "@/components/motion";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { AlarmClock, ChevronRight, Disc3, ListMusic, PartyPopper, Swords, Trophy } from "lucide-react";
+import { AlarmClock, ChevronRight, Dices, Disc3, ListMusic, PartyPopper, Swords, Trophy } from "lucide-react";
 import { dayHref } from "@/lib/calendar";
-import { loadGame, requireMe } from "@/lib/data";
-import { dayOutcome, owedDates, owedTiebreaks } from "@/lib/game";
+import { loadGame, penaltyDateIn, requireMe } from "@/lib/data";
+import { dayOutcome, owedDates, owedTiebreaks, spinChance } from "@/lib/game";
 import { formatDate } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -56,10 +56,11 @@ export default async function Home() {
   const todaysRated = todays ? game.ratings.some((r) => r.submissionId === todays.id) : false;
 
   const queuedCount = game.submissions.filter((s) => s.playerId === me.id && s.date > game.today).length;
-  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings));
+  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings, game.spins));
   const tiebreaks = owedTiebreaks(me.id, outcomes);
   const pending = outcomes.filter((o) => !o.current.revealed).reverse();
   const decided = outcomes.filter((o) => o.winner).reverse();
+  const spinnable = decided.filter((o) => spinChance(me.id, o, penaltyDateIn(game, o.date)).kind === "can-spin");
 
   return (
     <>
@@ -78,6 +79,33 @@ export default async function Home() {
           </CardContent>
         </Card>
       ))}
+
+      {spinnable.length > 0 ? (
+        <Card className="border-gold/50 shadow-[0_10px_40px_-14px_var(--gold)]">
+          <CardHeader>
+            <CardTitle>
+              <Dices className="size-5 text-gold" aria-hidden />
+              Feeling lucky?
+            </CardTitle>
+            <CardDescription>
+              The results are in, so you can spin the wheel: 30% chance of +1 (maybe stealing the day), 70% chance of
+              losing a point on your next song.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {spinnable.map((o) => (
+              <Link
+                key={o.date}
+                href={dayHref(o.date)}
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-gold/90 px-4 text-sm font-semibold text-[#3b2300] no-underline transition-colors hover:bg-gold"
+              >
+                <Dices className="size-4" aria-hidden />
+                Spin for {formatDate(o.date)}
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card className="glow">
         <CardHeader>
@@ -169,6 +197,12 @@ export default async function Home() {
                       {game.songs.get(o.winner!.songId)?.title}&quot;
                     </span>
                   </span>
+                  {o.winner!.playerId !== o.roundWinner?.playerId ? (
+                    <Badge variant="gold">
+                      <Dices />
+                      Stolen
+                    </Badge>
+                  ) : null}
                   {o.rounds.length > 1 ? <Badge variant="warning">Tiebreak</Badge> : null}
                   <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                 </Link>

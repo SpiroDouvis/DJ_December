@@ -1,6 +1,6 @@
 // Pure helpers for admin test rounds: the stand-in songs fake players send, and
 // working out which songs and ratings the simulator should fill in.
-import { dayOutcome, owedDates, type Player, type Rating, type Submission } from "./game";
+import { dayOutcome, owedDates, type Player, type Rating, type Spin, type Submission } from "./game";
 import type { GameDate } from "./time";
 
 /**
@@ -58,6 +58,7 @@ export function planSongs(
   players: Player[],
   submissions: Submission[],
   ratings: Rating[],
+  spins: Spin[] = [],
 ): PlannedSong[] {
   const ids = new Set(playerIds);
   const planned: PlannedSong[] = [];
@@ -65,7 +66,7 @@ export function planSongs(
     for (const date of owedDates(id, open, players, submissions)) planned.push({ playerId: id, date, round: 1 });
   }
   for (const date of open) {
-    const current = dayOutcome(date, players, submissions, ratings).current;
+    const current = dayOutcome(date, players, submissions, ratings, spins).current;
     if (current.round === 1) continue;
     for (const p of current.missingSongs) {
       if (ids.has(p.id)) planned.push({ playerId: p.id, date, round: current.round });
@@ -81,12 +82,13 @@ export function planRatings(
   players: Player[],
   submissions: Submission[],
   ratings: Rating[],
+  spins: Spin[] = [],
 ): PlannedRating[] {
   const ids = new Set(playerIds);
   const done = new Set(ratings.map((r) => `${r.raterId}:${r.submissionId}`));
   const planned: PlannedRating[] = [];
   for (const date of open) {
-    const current = dayOutcome(date, players, submissions, ratings).current;
+    const current = dayOutcome(date, players, submissions, ratings, spins).current;
     if (current.revealed) continue;
     for (const rater of current.raters) {
       if (!ids.has(rater.id)) continue;

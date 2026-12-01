@@ -4,10 +4,10 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authClient, dataClient } from "./supabase/server";
 import { adminEmails } from "./supabase/env";
-import type { Player, Rating, Submission } from "./game";
+import { dayOutcome, penaltyDateFor, type DayOutcome, type Player, type Rating, type Spin, type Submission } from "./game";
 import type { Service } from "./music";
 import type { DayThemeRow, ThemeRow } from "./themes";
-import { gameDateOf, openDates, seasonFromEnv, type GameDate, type Season } from "./time";
+import { gameDateOf, openDates, seasonDates, seasonFromEnv, type GameDate, type Season } from "./time";
 
 export type PlayerRow = {
   id: string;
@@ -147,6 +147,8 @@ export type Game = {
   playerRows: PlayerRow[];
   submissions: Submission[];
   ratings: Rating[];
+  /** Every gambling wheel spin. */
+  spins: Spin[];
   songs: Map<string, Song>;
   /** Each day's theme, past and future: everyone sees them on the calendar. Days without one aren't in it. */
   themes: Map<GameDate, string>;
@@ -166,16 +168,17 @@ async function loadDayThemes(): Promise<Map<GameDate, DayThemeRow>> {
 /** Everything in the game. A season is at most a few thousand rows, so we load it all. */
 export async function loadGame(): Promise<Game> {
   const db = await gameDb();
-  const [players, submissions, ratings, songs, pool, dayThemeRows] = await Promise.all([
+  const [players, submissions, ratings, spins, songs, pool, dayThemeRows] = await Promise.all([
     db.from("players").select("*").order("display_name"),
     db.from("submissions").select("id, player_id, game_date, round, song_id"),
     db.from("ratings").select("submission_id, rater_id, score"),
+    db.from("spins").select("player_id, game_date, won, penalty_date, created_at"),
     db.from("songs").select("id, title, artist, artwork_url, spotify_url, apple_music_url"),
     db.from("themes").select("id, text, submitted_by, created_at").order("created_at", { ascending: false }),
     loadDayThemes(),
   ]);
   if (pool.error) throw pool.error;
-  for (const r of [players, submissions, ratings, songs]) if (r.error) throw r.error;
+  for (const r of [players, submissions, ratings, spins, songs]) if (r.error) throw r.error;
 
   const { season, today } = await gameClock();
   const playerRows = players.data as PlayerRow[];
@@ -209,6 +212,13 @@ export async function loadGame(): Promise<Game> {
       raterId: r.rater_id,
       score: Number(r.score),
     })),
+    spins: spins.data!.map((s) => ({
+      playerId: s.player_id,
+      date: s.game_date,
+      won: s.won,
+      penaltyDate: s.penalty_date,
+      at: s.created_at,
+    })),
     songs: new Map(
       songs.data!.map((s) => [
         s.id,
@@ -223,4 +233,14 @@ export async function loadGame(): Promise<Game> {
       ]),
     ),
   };
+}
+
+/** How a day plays out, with the gambling wheel's spins counted. */
+export function outcomeOf(game: Game, date: GameDate): DayOutcome {
+  return dayOutcome(date, game.players, game.submissions, game.ratings, game.spins);
+}
+
+/** The day a spin lost on `date` would cost a point on, or null if none is left. */
+export function penaltyDateIn(game: Game, date: GameDate): GameDate | null {
+  return penaltyDateFor(date, seasonDates(game.season), game.today, (d) => outcomeOf(game, d).rounds[0].revealed);
 }

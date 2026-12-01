@@ -34,7 +34,7 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
   const opened = date <= game.today;
   const theme = game.themes.get(date);
   const row = game.dayThemeRows.get(date);
-  const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings) : null;
+  const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings, game.spins) : null;
   const owes = outcome ? owesOn(outcome, me.id) : { song: false, ratings: 0 };
   const queuedHere = game.submissions.filter((s) => s.date === date && s.round === 1);
   const mineQueued = !opened ? queuedHere.find((s) => s.playerId === me.id) : undefined;
