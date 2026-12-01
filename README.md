@@ -8,7 +8,10 @@ the highest total wins the day.
 
 - A day opens at **5:00 AM MST** and runs until 4:59 AM the next morning. All dates are MST (UTC-7).
 - Paste a Spotify or Apple Music song link. The app finds the same song on the other
-  service through [song.link](https://odesli.co), so everyone can listen on the service they use.
+  service through [song.link](https://odesli.co) (and the iTunes search for Apple Music), so
+  every song opens on the service each player picked under "Listen on" in their account menu,
+  whichever service it was sent from. If a song couldn't be matched when it was sent, the app
+  keeps looking in the background, and meanwhile the button searches the player's service for it.
 - Songs are anonymous until the day is revealed. You can rate songs as they arrive and
   change your rating until the reveal.
 - There's no deadline. A day reveals once every player has sent a song and rated all the

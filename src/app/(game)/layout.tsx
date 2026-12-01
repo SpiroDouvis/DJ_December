@@ -6,8 +6,9 @@ import { LiveRefresh } from "@/components/LiveRefresh";
 import { NavLinks } from "@/components/NavLinks";
 import { UserMenu } from "@/components/UserMenu";
 import { Button } from "@/components/ui/button";
-import { realMe, requireMe, testRound } from "@/lib/data";
+import { gameDb, realMe, requireMe, testRound } from "@/lib/data";
 import { liveChannel } from "@/lib/live";
+import { fillMissingLinksSoon } from "@/lib/song-links";
 import { supabasePublishableKey, supabaseUrl } from "@/lib/supabase/env";
 import { formatDate } from "@/lib/time";
 
@@ -15,6 +16,8 @@ export default async function GameLayout({ children }: { children: React.ReactNo
   const me = await requireMe();
   const real = await realMe();
   const round = await testRound();
+  // Songs missing their Spotify or Apple Music link get looked up again after the page is sent.
+  fillMissingLinksSoon(await gameDb(), liveChannel(round !== null));
   return (
     <>
       <LiveRefresh url={supabaseUrl()} publishableKey={supabasePublishableKey()} channel={liveChannel(round !== null)} />
