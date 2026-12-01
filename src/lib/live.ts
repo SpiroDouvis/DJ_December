@@ -14,9 +14,17 @@ export const liveChannel = (inTestRound: boolean) => (inTestRound ? "dj-december
  */
 export async function gameChanged() {
   revalidatePath("/", "layout");
+  await announceChange(liveChannel((await testRound()) !== null));
+}
+
+/**
+ * Tells every page open on the channel to fetch fresh data. Unlike gameChanged it
+ * reads no cookies, so it also works after a response has been sent.
+ */
+export async function announceChange(channelName: string) {
   try {
     const db = dataClient();
-    const channel = db.channel(liveChannel((await testRound()) !== null));
+    const channel = db.channel(channelName);
     await channel.httpSend("changed", { at: Date.now() }, { timeout: 3000 });
     await db.removeChannel(channel);
   } catch (e) {

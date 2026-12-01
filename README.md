@@ -8,7 +8,10 @@ the highest total wins the day.
 
 - A day opens at **5:00 AM MST** and runs until 4:59 AM the next morning. All dates are MST (UTC-7).
 - Paste a Spotify or Apple Music song link. The app finds the same song on the other
-  service through [song.link](https://odesli.co), so everyone can listen on the service they use.
+  service through [song.link](https://odesli.co) (and the iTunes search for Apple Music), so
+  every song opens on the service each player picked under "Listen on" in their account menu,
+  whichever service it was sent from. If a song couldn't be matched when it was sent, the app
+  keeps looking in the background, and meanwhile the button searches the player's service for it.
 - Songs are anonymous until the day is revealed. You can rate songs as they arrive and
   change your rating until the reveal.
 - There's no deadline. A day reveals once every player has sent a song and rated all the
@@ -25,7 +28,9 @@ the highest total wins the day.
   order they're spun, so drawing level isn't enough). The other 70% take 1 off the player's
   next song, on the next day whose results aren't out yet (usually tomorrow), which can change
   who wins or ties that day. There are no spins on the season's last day, since there's no
-  next song to bet. The Test tab can spin for fake players, with real or forced odds.
+  next song to bet. A solo day's rater sent no song, so they don't spin for it, and on a guest
+  judge day the +1 or -1 goes on the judges' average. The Test tab can spin for fake players,
+  with real or forced odds.
 
 - Themes come from the pool of ideas players add on the Ideas page. Admins assign them to
   days on the Calendar, by dragging ideas onto days or tapping a day and picking from a
@@ -37,8 +42,25 @@ the highest total wins the day.
   queue a song for it (it goes in when the day opens). Giving a day a new theme drops
   songs already queued for it.
 
+- **Solo days**: an admin can make a day one player's solo day from the Calendar. That
+  player doesn't send a song; everyone else sends one for them, and the solo player is the
+  only one who rates. Ties go to a tiebreak that the solo player rates again.
+
+- **Guest judges**: admins add guest judges (people who aren't players) on the Admin page,
+  then bring them in on a day from the Calendar. On a judge day every player sends a song
+  as usual, but only the judges rate, and with several judges the average of their
+  ratings decides it. Judges sign in with Google like players (add them as Google OAuth
+  test users too) and only see the days they judge.
+
 - The Stats tab shows wins, average ratings given and received, a grid of who rates whom,
   and each player's biggest fan and toughest critic. Only revealed days count.
+
+- The Hall of Fame tab collects every song that averaged 8.5 or higher from everyone who rated
+  it. Songs get in automatically when their day's results come out, tiebreak songs included.
+
+- Tap the smiley under any song to react with an emote (🔥 🐐 🕺 😭 💀 and more). Tap a chip to
+  add or take back yours, and hover it to see who sent it. You can't react to your own song, so
+  reactions never give away whose song is whose before the reveal.
 
 ## Stack
 

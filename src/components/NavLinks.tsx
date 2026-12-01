@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { CalendarDays, ChartColumn, Disc3, FlaskConical, Lightbulb, Shield } from "lucide-react";
+import { Award, CalendarDays, ChartColumn, Disc3, FlaskConical, Lightbulb, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
@@ -11,16 +11,17 @@ const LINKS = [
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/ideas", label: "Ideas", icon: Lightbulb },
   { href: "/stats", label: "Stats", icon: ChartColumn },
+  { href: "/hall-of-fame", label: "Hall of Fame", icon: Award },
   { href: "/admin", label: "Admin", icon: Shield, admin: true },
   { href: "/test", label: "Test", icon: FlaskConical, test: true },
 ];
 
-export function NavLinks({ isAdmin, canTest }: { isAdmin: boolean; canTest: boolean }) {
+export function NavLinks({ isAdmin, canTest, isJudge = false }: { isAdmin: boolean; canTest: boolean; isJudge?: boolean }) {
   const path = usePathname();
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <nav className="isolate flex items-center gap-1 rounded-full border bg-background/40 p-1">
-      {LINKS.filter((l) => (!l.admin || isAdmin) && (!l.test || canTest)).map(({ href, label, icon: Icon }) => (
+      {LINKS.filter((l) => (isJudge ? l.href === "/" : (!l.admin || isAdmin) && (!l.test || canTest))).map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
           href={href}

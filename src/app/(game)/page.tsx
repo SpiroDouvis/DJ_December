@@ -1,6 +1,8 @@
 import Link from "next/link";
-import { OpenRound, roundLabel, ThemeLine } from "@/components/DayView";
+import { JudgeHome } from "@/components/JudgeHome";
+import { OpenRound, roundLabel, ThemeLine, VotingNote } from "@/components/DayView";
 import { SongCard } from "@/components/SongCard";
+import { SongEmotes } from "@/components/SongEmotes";
 import { SubmitSongForm } from "@/components/SubmitSongForm";
 import { Stagger, StaggerItem } from "@/components/motion";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { AlarmClock, ChevronRight, Dices, Disc3, ListMusic, PartyPopper, Swords, Trophy } from "lucide-react";
 import { dayHref } from "@/lib/calendar";
 import { loadGame, penaltyDateIn, requireMe } from "@/lib/data";
-import { dayOutcome, owedDates, owedTiebreaks, spinChance } from "@/lib/game";
+import { outcomeOn, owedDates, owedTiebreaks, spinChance } from "@/lib/game";
 import { formatDate } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +18,7 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   const me = await requireMe();
   const game = await loadGame();
+  if (me.role === "judge") return <JudgeHome game={game} me={me} />;
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
 
   if (game.open.length === 0) {
@@ -48,7 +51,8 @@ export default async function Home() {
     );
   }
 
-  const owed = owedDates(me.id, game.open, game.players, game.submissions);
+  const owed = owedDates(me.id, game.open, game.players, game.submissions, game.solo);
+  const soloToday = game.solo.get(game.today) === me.id;
   const todays = game.submissions.find(
     (s) => s.playerId === me.id && s.date === game.today && s.round === 1,
   );
@@ -56,7 +60,8 @@ export default async function Home() {
   const todaysRated = todays ? game.ratings.some((r) => r.submissionId === todays.id) : false;
 
   const queuedCount = game.submissions.filter((s) => s.playerId === me.id && s.date > game.today).length;
-  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings, game.spins));
+  const outcomes = game.open.map((d) => outcomeOn(game, d));
+  const todayVoting = outcomes.find((o) => o.date === game.today)?.voting;
   const tiebreaks = owedTiebreaks(me.id, outcomes);
   const pending = outcomes.filter((o) => !o.current.revealed).reverse();
   const decided = outcomes.filter((o) => o.winner).reverse();
@@ -129,7 +134,13 @@ export default async function Home() {
               <p>Send your song for today, {formatDate(owed[0])}.</p>
             )}
             <ThemeLine theme={game.themes.get(owed[0])} />
+            {owed[0] === game.today && todayVoting ? <VotingNote voting={todayVoting} meId={me.id} /> : null}
             <SubmitSongForm key={owed[0]} date={owed[0]} cta={`Send for ${formatDate(owed[0])}`} />
+          </>
+        ) : soloToday && todayVoting ? (
+          <>
+            <VotingNote voting={todayVoting} meId={me.id} />
+            <p className="text-sm text-muted-foreground">Their songs show up under To rate as they come in.</p>
           </>
         ) : todays && todaysSong ? (
           <>
@@ -138,7 +149,9 @@ export default async function Home() {
               <span className="text-muted-foreground">Your song for today:</span>
             </p>
             <div className="max-w-md">
-              <SongCard song={todaysSong} service={me.service} label="Your song" />
+              <SongCard song={todaysSong} service={me.service} label="Your song">
+                <SongEmotes game={game} me={me} submission={todays} />
+              </SongCard>
             </div>
             {!todaysRated ? (
               <details className="group rounded-lg border bg-background/30 px-4 py-2 open:pb-4">
@@ -174,7 +187,7 @@ export default async function Home() {
         <p className="text-muted-foreground">Every day so far has its results out.</p>
       ) : null}
       {pending.map((o) => (
-        <OpenRound key={o.date} game={game} me={me} status={o.current} />
+        <OpenRound key={o.date} game={game} me={me} status={o.current} voting={o.voting} />
       ))}
 
       {decided.length > 0 ? (

@@ -1,19 +1,29 @@
 import Link from "next/link";
 import { outcomeOf, penaltyDateIn, type Game, type Me } from "@/lib/data";
-import { shuffledForDisplay, spinChance, SPIN_WIN_PERCENT, type DayOutcome, type RoundStatus } from "@/lib/game";
+import {
+  formatScore,
+  shuffledForDisplay,
+  spinChance,
+  SPIN_WIN_PERCENT,
+  type DayOutcome,
+  type DayVoting,
+  type RoundStatus,
+} from "@/lib/game";
 import { dayHref } from "@/lib/calendar";
+import { hallOfFame } from "@/lib/hallOfFame";
 import { formatDate } from "@/lib/time";
-import { Dices, Hourglass, Trophy } from "lucide-react";
+import { Award, Dices, Gavel, Headphones, Hourglass, Trophy } from "lucide-react";
 import { ResultBanner, RevealRow, RevealRows, Stagger, StaggerItem, ThemeReveal } from "./motion";
 import { RatingForm } from "./RatingForm";
 import { SongCard } from "./SongCard";
+import { SongEmotes } from "./SongEmotes";
 import { SpinWheel } from "./SpinWheel";
-import { Badge } from "./ui/badge";
 import { WinConfetti } from "./WinConfetti";
+import { Badge } from "./ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
-const names = (list: string[]) =>
+export const names = (list: string[]) =>
   list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
 
 export const roundLabel = (round: number) =>
@@ -28,6 +38,50 @@ export function ThemeLine({ theme }: { theme?: string }) {
       <ThemeReveal theme={theme} />
     </div>
   ) : null;
+}
+
+/** Says who rates on a solo or guest judge day. Nothing on a normal day. */
+export function VotingNote({ voting, meId }: { voting: DayVoting; meId: string }) {
+  if (voting.kind === "normal") return null;
+  if (voting.kind === "solo") {
+    const name = voting.player.name;
+    return (
+      <div className="flex gap-2.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+        <Headphones className="mt-0.5 size-4 shrink-0 text-violet-300" aria-hidden />
+        {voting.player.id === meId ? (
+          <span>
+            <strong>Your solo day!</strong> You don&apos;t send a song. Everyone else picks one for you, and you&apos;re
+            the only one who rates them.
+          </span>
+        ) : (
+          <span>
+            <strong>Solo day for {name}.</strong> Pick a song for {name}. Only {name} rates today, and doesn&apos;t send
+            a song.
+          </span>
+        )}
+      </div>
+    );
+  }
+  const judging = voting.judges.some((j) => j.id === meId);
+  const list = names(voting.judges.map((j) => j.name));
+  const several = voting.judges.length > 1;
+  return (
+    <div className="flex gap-2.5 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-sm">
+      <Gavel className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+      {judging ? (
+        <span>
+          <strong>You&apos;re judging this day.</strong> Rate every song.
+          {several ? ` Your ratings are averaged with ${names(voting.judges.filter((j) => j.id !== meId).map((j) => j.name))}'s.` : ""}
+        </span>
+      ) : (
+        <span>
+          <strong>Guest judge day.</strong> {list} {several ? "rate" : "rates"} every song
+          {several ? ", and the average of their ratings decides it" : ""}. Players send songs but don&apos;t rate
+          today.
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Who the round is waiting on. Public on purpose: slacking should be seen. */
@@ -50,7 +104,17 @@ export function WaitingOn({ status }: { status: RoundStatus }) {
 }
 
 /** A round that hasn't been revealed: anonymous songs, your ratings, and who's holding it up. */
-export function OpenRound({ game, me, status }: { game: Game; me: Me; status: RoundStatus }) {
+export function OpenRound({
+  game,
+  me,
+  status,
+  voting,
+}: {
+  game: Game;
+  me: Me;
+  status: RoundStatus;
+  voting: DayVoting;
+}) {
   const rates = status.raters.some((p) => p.id === me.id);
   const mine = status.submissions.find((s) => s.playerId === me.id);
   const others = shuffledForDisplay(status.submissions.filter((s) => s.playerId !== me.id));
@@ -61,13 +125,18 @@ export function OpenRound({ game, me, status }: { game: Game; me: Me; status: Ro
     <Card>
       <CardHeader>
         <CardTitle>
-          <Link href={dayHref(status.date)} scroll={false} className="no-underline hover:text-violet-200">
-            {title(status)}
-          </Link>
+          {me.role === "judge" ? (
+            title(status)
+          ) : (
+            <Link href={dayHref(status.date)} scroll={false} className="no-underline hover:text-violet-200">
+              {title(status)}
+            </Link>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
       <ThemeLine theme={game.themes.get(status.date)} />
+      <VotingNote voting={voting} meId={me.id} />
       {status.round > 1 ? (
         <p className="text-sm text-muted-foreground">
           {status.raters.every((r) => status.submitters.some((s) => s.id === r.id))
@@ -87,13 +156,16 @@ export function OpenRound({ game, me, status }: { game: Game; me: Me; status: Ro
             <StaggerItem key={s.id}>
               <SongCard song={song} service={me.service} label={`Song ${i + 1}`}>
                 {rates ? <RatingForm submissionId={s.id} current={myScore(s.id)} /> : null}
+                <SongEmotes game={game} me={me} submission={s} />
               </SongCard>
             </StaggerItem>
           );
         })}
         {mine && game.songs.get(mine.songId) ? (
           <StaggerItem>
-            <SongCard song={game.songs.get(mine.songId)!} service={me.service} label="Your song" />
+            <SongCard song={game.songs.get(mine.songId)!} service={me.service} label="Your song">
+              <SongEmotes game={game} me={me} submission={mine} />
+            </SongCard>
           </StaggerItem>
         ) : null}
       </Stagger>
@@ -116,11 +188,17 @@ export function RoundResults({
 }) {
   const results = status.results ?? [];
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
+  const average = status.scoring === "average";
   const score = (raterId: string, submissionId: string) =>
     game.ratings.find((r) => r.raterId === raterId && r.submissionId === submissionId)?.score;
   const tie = status.leaders.length > 1;
   const isWinningRound = outcome.roundWinner !== null && outcome.current === status;
   const stolen = outcome.winner && outcome.roundWinner && outcome.winner.playerId !== outcome.roundWinner.playerId;
+  const famous = new Set(
+    hallOfFame([outcome], game.ratings)
+      .filter((e) => e.round === status.round)
+      .map((e) => e.submission.id),
+  );
 
   return (
     <Card>
@@ -132,6 +210,7 @@ export function RoundResults({
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
       <ThemeLine theme={game.themes.get(status.date)} />
+      <VotingNote voting={outcome.voting} meId={me.id} />
       {tie ? (
         <ResultBanner kind="tie">
           Tie between {names(status.leaders.map((s) => nameOf(s.playerId)))}. On to a tiebreak!
@@ -161,7 +240,7 @@ export function RoundResults({
             {status.raters.map((p) => (
               <TableHead key={p.id}>{p.name}</TableHead>
             ))}
-            <TableHead>Total</TableHead>
+            <TableHead>{average ? "Average" : "Total"}</TableHead>
           </TableRow>
         </TableHeader>
         <RevealRows>
@@ -188,12 +267,12 @@ export function RoundResults({
                     {p.id === r.submission.playerId ? (
                       <span className="text-muted-foreground">—</span>
                     ) : (
-                      score(p.id, r.submission.id)?.toFixed(1)
+                      score(p.id, r.submission.id)?.toFixed(1) ?? <span className="text-muted-foreground">—</span>
                     )}
                   </td>
                 ))}
                 <td className="px-3 py-2.5 font-mono font-bold whitespace-nowrap tabular-nums text-violet-200">
-                  {r.total.toFixed(1)}
+                  {formatScore(r.total)}
                   {r.adjustment ? (
                     <span
                       className="ml-1.5 text-xs font-medium text-red-300"
@@ -209,8 +288,9 @@ export function RoundResults({
         </RevealRows>
       </Table>
       <CardDescription>
-        Columns show the rating each player gave.
-        {results.some((r) => r.adjustment) ? " A lost spin on the wheel takes 1 off the next song's total." : ""}
+        Columns show the rating each {outcome.voting.kind === "judges" ? "guest judge" : "player"} gave
+        {average ? ", and songs are ranked by the judges' average" : ""}.
+        {results.some((r) => r.adjustment) ? " A lost spin on the wheel takes 1 off the next song's score." : ""}
       </CardDescription>
 
       <Stagger className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -223,7 +303,17 @@ export function RoundResults({
                 service={me.service}
                 highlight={r.rank === 1 && isWinningRound}
                 label={`#${r.rank} · ${nameOf(r.submission.playerId)}`}
-              />
+              >
+                {famous.has(r.submission.id) ? (
+                  <Link href="/hall-of-fame" className="mt-2 w-fit no-underline">
+                    <Badge variant="gold">
+                      <Award />
+                      Hall of Fame
+                    </Badge>
+                  </Link>
+                ) : null}
+                <SongEmotes game={game} me={me} submission={r.submission} />
+              </SongCard>
             </StaggerItem>
           ) : null;
         })}
@@ -302,7 +392,7 @@ export function GambleCard({ game, me, outcome }: { game: Game; me: Me; outcome:
                       {holds ? <Trophy className="mr-1 inline size-3.5 text-gold" aria-label="Day winner" /> : null}
                       {nameOf(s.submission.playerId)}
                     </TableCell>
-                    <TableCell className="font-mono tabular-nums">{s.base.toFixed(1)}</TableCell>
+                    <TableCell className="font-mono tabular-nums">{formatScore(s.base)}</TableCell>
                     <TableCell>
                       {!spin ? (
                         <span className="text-muted-foreground">Not yet</span>
@@ -312,7 +402,7 @@ export function GambleCard({ game, me, outcome }: { game: Game; me: Me; outcome:
                         <Badge variant="destructive">−1 on {spin.penaltyDate ? formatDate(spin.penaltyDate) : "next day"}</Badge>
                       )}
                     </TableCell>
-                    <TableCell className="font-mono font-bold tabular-nums text-violet-200">{s.score.toFixed(1)}</TableCell>
+                    <TableCell className="font-mono font-bold tabular-nums text-violet-200">{formatScore(s.score)}</TableCell>
                   </TableRow>
                 );
               })}
@@ -339,7 +429,7 @@ export function DayView({ game, me, date }: { game: Game; me: Me; date: string }
             {i === 0 ? <GambleCard game={game} me={me} outcome={outcome} /> : null}
           </div>
         ) : (
-          <OpenRound key={status.round} game={game} me={me} status={status} />
+          <OpenRound key={status.round} game={game} me={me} status={status} voting={outcome.voting} />
         ),
       )}
     </>

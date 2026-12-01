@@ -3,10 +3,11 @@ import { AlertCircle, CalendarDays, Clock, ListMusic, Trash2 } from "lucide-reac
 import { removeQueuedSong } from "@/app/actions";
 import type { Game, Me } from "@/lib/data";
 import { dayHref, owesOn } from "@/lib/calendar";
-import { dayOutcome, owedDates } from "@/lib/game";
+import { outcomeOn, owedDates, votingOn } from "@/lib/game";
 import { daysByIdea } from "@/lib/themes";
 import { formatDate } from "@/lib/time";
-import { DayView, roundLabel, ThemeLine } from "./DayView";
+import { DaySpecialPicker } from "./DaySpecialPicker";
+import { DayView, roundLabel, ThemeLine, VotingNote } from "./DayView";
 import { SongCard } from "./SongCard";
 import { SubmitSongForm } from "./SubmitSongForm";
 import { ThemePicker } from "./ThemePicker";
@@ -34,7 +35,10 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
   const opened = date <= game.today;
   const theme = game.themes.get(date);
   const row = game.dayThemeRows.get(date);
-  const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings, game.spins) : null;
+  const outcome = opened ? outcomeOn(game, date) : null;
+  const voting = outcome?.voting ?? votingOn(date, game);
+  const special = game.specials.get(date);
+  const mySolo = voting.kind === "solo" && voting.player.id === me.id;
   const owes = outcome ? owesOn(outcome, me.id) : { song: false, ratings: 0 };
   const queuedHere = game.submissions.filter((s) => s.date === date && s.round === 1);
   const mineQueued = !opened ? queuedHere.find((s) => s.playerId === me.id) : undefined;
@@ -44,7 +48,7 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
 
   let owedFirst: string | undefined;
   if (outcome && owes.song && outcome.current.round === 1) {
-    owedFirst = owedDates(me.id, game.open, game.players, game.submissions)[0];
+    owedFirst = owedDates(me.id, game.open, game.players, game.submissions, game.solo)[0];
   }
 
   return (
@@ -68,6 +72,7 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {theme ? <ThemeLine theme={theme} /> : <p className="text-sm text-muted-foreground">No theme this day.</p>}
+        <VotingNote voting={voting} meId={me.id} />
 
         {me.is_admin ? (
           <ThemePicker
@@ -79,9 +84,26 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
           />
         ) : null}
 
+        {me.is_admin ? (
+          outcome?.winner ? (
+            <p className="text-xs text-muted-foreground">This day has a winner, so who rates it can&apos;t change now.</p>
+          ) : (
+            <DaySpecialPicker
+              key={`${date}:${special?.soloPlayerId ?? ""}:${special?.judgeIds.join(",") ?? ""}`}
+              date={date}
+              mode={voting.kind}
+              soloPlayerId={voting.kind === "solo" ? voting.player.id : null}
+              judgeIds={voting.kind === "judges" ? voting.judges.map((j) => j.id) : []}
+              players={game.players.filter((p) => p.joinedOn <= date).map((p) => ({ id: p.id, name: p.name }))}
+              judges={game.judges.map((j) => ({ id: j.id, name: j.name }))}
+              hasQueuedSong={opened ? [] : queuedHere.map((s) => s.playerId)}
+            />
+          )
+        ) : null}
+
         {beforeJoin ? (
           <p className="text-sm text-muted-foreground">You start playing on {formatDate(me.joined_on)}.</p>
-        ) : !opened ? (
+        ) : !opened && mySolo ? null : !opened ? (
           mineQueuedSong ? (
             <>
               <p className="flex items-center gap-2 text-sm">

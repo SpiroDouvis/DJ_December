@@ -106,6 +106,7 @@ async function startTestRoundUnsafe(_prev: FormState, form: FormData): Promise<F
     .from("players")
     .select("id, display_name")
     .neq("id", real.id)
+    .eq("role", "player")
     .order("display_name");
   if (playersError) throw playersError;
   const fakes = Array.from({ length: others }, (_, i) => {
@@ -256,12 +257,13 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
   let game = await loadGame();
   const meId =
     round.actingAs ?? game.playerRows.find((p) => p.is_admin && !p.email.endsWith("@sandbox.invalid"))?.id;
+  const everyone = [...game.players, ...game.judges];
   const ids =
     who === "everyone"
-      ? game.players.map((p) => p.id)
+      ? everyone.map((p) => p.id)
       : who === "others"
-        ? game.players.filter((p) => p.id !== meId).map((p) => p.id)
-        : game.players.filter((p) => p.id === who).map((p) => p.id);
+        ? everyone.filter((p) => p.id !== meId).map((p) => p.id)
+        : everyone.filter((p) => p.id === who).map((p) => p.id);
   if (ids.length === 0) return { error: "Pick who to fill in for." };
 
   if (what === "spins") return simulateSpins(ids, String(form.get("odds") ?? "real"));
@@ -269,7 +271,7 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
   let songs = 0;
   let ratings = 0;
   if (what === "songs" || what === "both") {
-    const planned = planSongs(ids, game.open, game.players, game.submissions, game.ratings, game.spins);
+    const planned = planSongs(ids, game.open, game);
     if (planned.length > 0) {
       const { data: songRows, error: songError } = await db
         .from("songs")
@@ -293,7 +295,7 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
     }
   }
   if (what === "ratings" || what === "both") {
-    const planned = planRatings(ids, game.open, game.players, game.submissions, game.ratings, game.spins);
+    const planned = planRatings(ids, game.open, game);
     if (planned.length > 0) {
       const { error } = await db.from("ratings").insert(
         planned.map((p) => ({ submission_id: p.submissionId, rater_id: p.raterId, score: simulatedScore(mode) })),
