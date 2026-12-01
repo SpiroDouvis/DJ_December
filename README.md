@@ -8,7 +8,10 @@ the highest total wins the day.
 
 - A day opens at **5:00 AM MST** and runs until 4:59 AM the next morning. All dates are MST (UTC-7).
 - Paste a Spotify or Apple Music song link. The app finds the same song on the other
-  service through [song.link](https://odesli.co), so everyone can listen on the service they use.
+  service through [song.link](https://odesli.co) (and the iTunes search for Apple Music), so
+  every song opens on the service each player picked under "Listen on" in their account menu,
+  whichever service it was sent from. If a song couldn't be matched when it was sent, the app
+  keeps looking in the background, and meanwhile the button searches the player's service for it.
 - Songs are anonymous until the day is revealed. You can rate songs as they arrive and
   change your rating until the reveal.
 - There's no deadline. A day reveals once every player has sent a song and rated all the
@@ -28,6 +31,16 @@ the highest total wins the day.
   Tapping a past day shows the winner and every rating; tapping a future day lets them
   queue a song for it (it goes in when the day opens). Giving a day a new theme drops
   songs already queued for it.
+
+- **Solo days**: an admin can make a day one player's solo day from the Calendar. That
+  player doesn't send a song; everyone else sends one for them, and the solo player is the
+  only one who rates. Ties go to a tiebreak that the solo player rates again.
+
+- **Guest judges**: admins add guest judges (people who aren't players) on the Admin page,
+  then bring them in on a day from the Calendar. On a judge day every player sends a song
+  as usual, but only the judges rate, and with several judges the average of their
+  ratings decides it. Judges sign in with Google like players (add them as Google OAuth
+  test users too) and only see the days they judge.
 
 - The Stats tab shows wins, average ratings given and received, a grid of who rates whom,
   and each player's biggest fan and toughest critic. Only revealed days count.

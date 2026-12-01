@@ -5,14 +5,14 @@ import { Stagger, StaggerItem } from "@/components/motion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { loadGame, requireMe } from "@/lib/data";
+import { loadGame, requirePlayer } from "@/lib/data";
 import { daysByIdea } from "@/lib/themes";
 import { formatDate } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
 export default async function IdeasPage() {
-  const me = await requireMe();
+  const me = await requirePlayer();
   const game = await loadGame();
   const nameOf = (id: string | null) =>
     id === me.id ? "You" : (game.players.find((p) => p.id === id)?.name ?? "A former player");

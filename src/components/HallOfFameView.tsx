@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Award, Crown, Sparkles } from "lucide-react";
 import type { Game, Me } from "@/lib/data";
 import { dayHref } from "@/lib/calendar";
-import { dayOutcome } from "@/lib/game";
+import { outcomeOn } from "@/lib/game";
 import { HALL_OF_FAME_MIN, hallOfFame } from "@/lib/hallOfFame";
 import { formatDate } from "@/lib/time";
 import { roundLabel } from "./DayView";
@@ -13,7 +13,7 @@ import { Badge } from "./ui/badge";
 import { Card, CardDescription, CardHeader, CardTitle } from "./ui/card";
 
 export function HallOfFameView({ game, me }: { game: Game; me: Me }) {
-  const outcomes = game.open.map((d) => dayOutcome(d, game.players, game.submissions, game.ratings));
+  const outcomes = game.open.map((d) => outcomeOn(game, d));
   const entries = hallOfFame(outcomes, game.ratings);
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
 

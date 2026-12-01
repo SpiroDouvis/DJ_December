@@ -21,7 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { loadGame, requireMe, requireRealAdmin, testRound } from "@/lib/data";
-import { dayOutcome } from "@/lib/game";
+import { outcomeOn } from "@/lib/game";
 import { MAX_TEST_DAYS, MAX_TEST_PLAYERS } from "@/lib/sandbox";
 import { dataClient } from "@/lib/supabase/server";
 import { addDays, formatDate, seasonFromEnv } from "@/lib/time";
@@ -180,6 +180,7 @@ async function RunningRound() {
     );
   }
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
+  const people = [...game.playerRows, ...game.judgeRows];
   const last = addDays(game.season.start, game.season.days - 1);
   const dayNumber = game.open.length;
 
@@ -240,11 +241,12 @@ async function RunningRound() {
           </CardTitle>
           <CardDescription>
             Switch player to send songs and rate as them on the normal pages. Leave someone out of the fill-in below to
-            see how a slacking or late player looks.
+            see how a slacking or late player looks. To try guest judges, add one on the Admin page while the test round
+            is on (it only goes into the test) and give them a day on the calendar.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          {game.playerRows.map((p) =>
+          {people.map((p) =>
             p.id === me.id ? (
               <Badge key={p.id} className="h-8 px-3 text-sm">
                 <UserRound />
@@ -255,6 +257,7 @@ async function RunningRound() {
                 <input type="hidden" name="id" value={p.id} />
                 <Button type="submit" size="sm" variant="secondary">
                   {p.display_name}
+                  {p.role === "judge" ? " (judge)" : ""}
                 </Button>
               </form>
             ),
@@ -274,7 +277,7 @@ async function RunningRound() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <SimulateForm players={game.players.map((p) => ({ id: p.id, name: p.name }))} />
+          <SimulateForm players={[...game.players, ...game.judges].map((p) => ({ id: p.id, name: p.name }))} />
         </CardContent>
       </Card>
 
@@ -299,7 +302,7 @@ async function RunningRound() {
               </TableHeader>
               <TableBody>
                 {[...game.open].reverse().map((date) => {
-                  const o = dayOutcome(date, game.players, game.submissions, game.ratings);
+                  const o = outcomeOn(game, date);
                   const c = o.current;
                   const label = c.round > 1 ? `Tiebreak ${c.round - 1}: ` : "";
                   const status = o.winner

@@ -4,7 +4,7 @@ import { EmoteBar } from "./EmoteBar";
 
 /** The emote bar for one song. Players can react to anyone's song but their own. */
 export function SongEmotes({ game, me, submission }: { game: Game; me: Me; submission: Submission }) {
-  const names = Object.fromEntries(game.players.map((p) => [p.id, p.name]));
+  const names = Object.fromEntries([...game.players, ...game.judges].map((p) => [p.id, p.name]));
   return (
     <EmoteBar
       submissionId={submission.id}

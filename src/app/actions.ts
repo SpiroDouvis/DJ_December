@@ -2,8 +2,8 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { gameClock, gameDb, loadGame, requireAdmin, requireMe } from "@/lib/data";
-import { dayOutcome, isValidScore, owedDates } from "@/lib/game";
+import { gameClock, gameDb, loadGame, requireAdmin, requireMe, requirePlayer } from "@/lib/data";
+import { isValidScore, outcomeOn, owedDates } from "@/lib/game";
 import { resolveSong, SongLinkError } from "@/lib/music";
 import { gameChanged } from "@/lib/live";
 import { authClient } from "@/lib/supabase/server";
@@ -33,6 +33,7 @@ export async function signOut() {
 
 export async function submitSong(_prev: FormState, form: FormData): Promise<FormState> {
   const me = await requireMe();
+  if (me.role === "judge") return { error: "Guest judges rate songs but don't send them." };
   const date = String(form.get("date") ?? "");
   const round = Number(form.get("round") ?? 1);
   const link = String(form.get("link") ?? "");
@@ -49,18 +50,20 @@ export async function submitSong(_prev: FormState, form: FormData): Promise<Form
     if (game.ratings.some((r) => r.submissionId === existing.id)) {
       return { error: "Someone has already rated that song, so it can't be changed." };
     }
+  } else if (round === 1 && game.solo.get(date) === me.id) {
+    return { error: `${formatDate(date)} is your solo day: you rate everyone's songs instead of sending one.` };
   } else if (round === 1 && date > game.today) {
     const blocker = queueBlocker(date, game.today, game.season, me.joined_on);
     if (blocker) return { error: blocker };
   } else if (round === 1) {
-    const owed = owedDates(me.id, game.open, game.players, game.submissions);
+    const owed = owedDates(me.id, game.open, game.players, game.submissions, game.solo);
     if (!owed.includes(date)) return { error: `You can't send a song for ${formatDate(date)}.` };
     if (owed[0] !== date) {
       return { error: `Send your song for ${formatDate(owed[0])} first.` };
     }
   } else {
     if (!game.open.includes(date)) return { error: "Unknown day." };
-    const current = dayOutcome(date, game.players, game.submissions, game.ratings).current;
+    const current = outcomeOn(game, date).current;
     if (current.round !== round || !current.submitters.some((p) => p.id === me.id)) {
       return { error: `You're not in that tiebreak.` };
     }
@@ -122,7 +125,7 @@ export async function rateSong(form: FormData) {
   const submission = game.submissions.find((s) => s.id === submissionId);
   if (!submission) throw new Error("That song isn't in the game.");
   if (submission.playerId === me.id) throw new Error("You can't rate your own song.");
-  const outcome = dayOutcome(submission.date, game.players, game.submissions, game.ratings);
+  const outcome = outcomeOn(game, submission.date);
   const status = outcome.rounds.find((r) => r.round === submission.round);
   if (!status) throw new Error("That round isn't being played.");
   if (!status.raters.some((p) => p.id === me.id)) throw new Error("You don't rate this round.");
@@ -159,7 +162,7 @@ export async function addPlayer(_prev: FormState, form: FormData): Promise<FormS
     .from("players")
     .insert({ email, display_name: name, joined_on: joinedOn });
   if (error) {
-    if (error.code === "23505") return { error: "That email is already playing." };
+    if (error.code === "23505") return { error: "That email is already in the game (as a player or guest judge)." };
     throw error;
   }
   await gameChanged();
@@ -180,7 +183,11 @@ export async function setAdmin(form: FormData) {
   const id = String(form.get("id") ?? "");
   const isAdmin = form.get("isAdmin") === "true";
   if (id === me.id && !isAdmin) throw new Error("You can't remove your own admin access.");
-  const { error } = await (await gameDb()).from("players").update({ is_admin: isAdmin }).eq("id", id);
+  const { error } = await (await gameDb())
+    .from("players")
+    .update({ is_admin: isAdmin })
+    .eq("id", id)
+    .eq("role", "player");
   if (error) throw error;
   await gameChanged();
 }
@@ -189,7 +196,7 @@ const themeText = (value: FormDataEntryValue | null) => String(value ?? "").trim
 
 /** Any player can add theme ideas to the pool. */
 export async function addTheme(_prev: FormState, form: FormData): Promise<FormState> {
-  const me = await requireMe();
+  const me = await requirePlayer();
   const text = themeText(form.get("text"));
   if (!text) return { error: "Type a theme idea." };
   const { error } = await (await gameDb()).from("themes").insert({ text, submitted_by: me.id });
@@ -203,7 +210,7 @@ export async function addTheme(_prev: FormState, form: FormData): Promise<FormSt
 
 /** Players can take back their own ideas until one is used; admins can remove any. */
 export async function removeTheme(form: FormData) {
-  const me = await requireMe();
+  const me = await requirePlayer();
   const id = String(form.get("id") ?? "");
   const db = await gameDb();
   if (!me.is_admin) {
@@ -319,4 +326,111 @@ export async function removeQueuedSong(form: FormData) {
     .eq("round", 1);
   if (error) throw error;
   await gameChanged();
+}
+
+/**
+ * Adds a guest judge: someone who isn't a player, signs in with Google, and
+ * rates every song on the days an admin brings them in for.
+ */
+export async function addJudge(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const email = String(form.get("email") ?? "").trim().toLowerCase();
+  const name = String(form.get("name") ?? "").trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: "Enter an email address." };
+  if (!name || name.length > 40) return { error: "Enter a name up to 40 characters." };
+
+  const { season } = await gameClock();
+  const { error } = await (await gameDb())
+    .from("players")
+    .insert({ email, display_name: name, joined_on: season.start, role: "judge" });
+  if (error) {
+    if (error.code === "23505") return { error: "That email is already in the game (as a player or guest judge)." };
+    throw error;
+  }
+  await gameChanged();
+  return {
+    ok: `Added ${name} as a guest judge. Add ${email} as a test user in Google OAuth too, then bring them in on a day from the calendar.`,
+  };
+}
+
+/**
+ * Makes a day normal, a solo day for one player, or a guest judge day with one
+ * or more judges. Only admins can, and only until the day has a winner.
+ */
+export async function setDaySpecial(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const date = String(form.get("date") ?? "");
+  const mode = String(form.get("mode") ?? "normal");
+  if (!isGameDate(date)) return { error: "Unknown day." };
+  const game = await loadGame();
+  if (!seasonDates(game.season).includes(date)) return { error: "That day isn't part of the season." };
+  if (date <= game.today && outcomeOn(game, date).winner) {
+    return { error: "That day already has a winner, so it can't be changed." };
+  }
+
+  let soloPlayerId: string | null = null;
+  let judgeIds: string[] = [];
+  if (mode === "solo") {
+    const player = game.players.find((p) => p.id === String(form.get("soloPlayer") ?? ""));
+    if (!player) return { error: "Pick the player for the solo day." };
+    if (player.joinedOn > date) return { error: `${player.name} isn't playing yet on ${formatDate(date)}.` };
+    const others = game.players.filter((p) => p.id !== player.id && p.joinedOn <= date);
+    if (others.length === 0) return { error: "A solo day needs at least one other player to send songs." };
+    soloPlayerId = player.id;
+  } else if (mode === "judges") {
+    const picked = new Set(form.getAll("judge").map(String));
+    judgeIds = game.judges.filter((j) => picked.has(j.id)).map((j) => j.id);
+    if (judgeIds.length === 0) {
+      return {
+        error: game.judges.length
+          ? "Tick at least one guest judge."
+          : "Add a guest judge on the Admin page first.",
+      };
+    }
+  } else if (mode !== "normal") {
+    return { error: "Pick normal, solo or guest judges." };
+  }
+
+  const db = await gameDb();
+  const [soloDelete, judgeDelete] = await Promise.all([
+    db.from("solo_days").delete().eq("game_date", date),
+    db.from("judge_days").delete().eq("game_date", date),
+  ]);
+  if (soloDelete.error) throw soloDelete.error;
+  if (judgeDelete.error) throw judgeDelete.error;
+  if (soloPlayerId) {
+    const { error } = await db.from("solo_days").insert({ game_date: date, player_id: soloPlayerId });
+    if (error) throw error;
+  }
+  if (judgeIds.length) {
+    const { error } = await db.from("judge_days").insert(judgeIds.map((id) => ({ game_date: date, judge_id: id })));
+    if (error) throw error;
+  }
+
+  // The solo player doesn't send a song that day, so a song they queued for it goes.
+  let dropped = false;
+  if (soloPlayerId && date > game.today) {
+    const { data, error } = await db
+      .from("submissions")
+      .delete()
+      .eq("game_date", date)
+      .eq("round", 1)
+      .eq("player_id", soloPlayerId)
+      .select("id");
+    if (error) throw error;
+    dropped = data.length > 0;
+  }
+
+  await gameChanged();
+  const nameOf = (id: string) => [...game.players, ...game.judges].find((p) => p.id === id)?.name ?? "?";
+  if (soloPlayerId) {
+    return {
+      ok: `${formatDate(date)} is now ${nameOf(soloPlayerId)}'s solo day.${dropped ? " Their queued song for it was removed." : ""}`,
+    };
+  }
+  if (judgeIds.length) {
+    const names = judgeIds.map(nameOf);
+    return { ok: `${names.join(" and ")} ${names.length === 1 ? "judges" : "judge"} ${formatDate(date)}.` };
+  }
+  return { ok: `${formatDate(date)} is a normal day now.` };
 }

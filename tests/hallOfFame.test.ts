@@ -55,4 +55,13 @@ describe("hallOfFame", () => {
     const entries = hallOfFame(outcomesFor(["2026-12-01"], subs, ratings), ratings);
     expect(entries.map((e) => [e.submission.id, e.round, e.average, e.winner])).toEqual([["t1-a", 2, 9, true]]);
   });
+
+  it("uses the guest judges' average on judge days", () => {
+    const judges: Player[] = [{ id: "j1", name: "J1", joinedOn: "2026-11-01" }, { id: "j2", name: "J2", joinedOn: "2026-11-01" }];
+    const subs = day("2026-12-01", "d1");
+    const ratings = rate("d1", { j1: { a: 9, b: 8, c: 6 }, j2: { a: 8, b: 7, c: 6 } });
+    const outcome = dayOutcome("2026-12-01", players, subs, ratings, { kind: "judges", judges });
+    const entries = hallOfFame([outcome], ratings);
+    expect(entries.map((e) => [e.submission.id, e.average, e.ratingCount, e.winner])).toEqual([["d1-a", 8.5, 2, true]]);
+  });
 });

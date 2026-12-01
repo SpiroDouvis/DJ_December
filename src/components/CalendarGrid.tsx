@@ -2,7 +2,7 @@
 
 import { useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
-import { AlertCircle, GripVertical, Hourglass, ListMusic, Sparkles, Swords, Trophy, X } from "lucide-react";
+import { AlertCircle, Gavel, GripVertical, Headphones, Hourglass, ListMusic, Sparkles, Swords, Trophy, X } from "lucide-react";
 import { assignIdea, clearDayTheme } from "@/app/actions";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +20,8 @@ export type CalendarCell = {
   flagText: string | null;
   state: "future" | "waiting" | "tiebreak" | "decided";
   winner: string | null;
+  /** A solo day or a guest judge day, with a short label like "Solo: Ana". */
+  special: { kind: "solo" | "judges"; label: string } | null;
   /** The viewer has a song queued for this future day. */
   queued: boolean;
   /** How many players have queued songs here, so an admin knows a new theme drops them. */
@@ -197,6 +199,7 @@ function DayCell({
   const label = [
     cell.date,
     theme ? `theme: ${theme}` : null,
+    cell.special?.label ?? null,
     cell.flagText,
     cell.winner ? `won by ${cell.winner}` : null,
     cell.queued ? "you have a song queued" : null,
@@ -242,6 +245,22 @@ function DayCell({
           <span className="size-2 rounded-full bg-warning sm:size-2.5" aria-hidden />
         ) : null}
       </span>
+
+      {cell.special ? (
+        <span
+          className={cn(
+            "flex min-w-0 items-center gap-1 text-[11px] leading-tight font-medium",
+            cell.special.kind === "solo" ? "text-violet-200" : "text-gold",
+          )}
+        >
+          {cell.special.kind === "solo" ? (
+            <Headphones className="size-3.5 shrink-0" aria-hidden />
+          ) : (
+            <Gavel className="size-3.5 shrink-0" aria-hidden />
+          )}
+          <span className="hidden truncate sm:inline">{cell.special.label}</span>
+        </span>
+      ) : null}
 
       {theme ? (
         <>
@@ -290,6 +309,12 @@ function Legend() {
       </li>
       <li className="flex items-center gap-1.5">
         <Sparkles className="size-3.5 text-violet-300" /> Theme day
+      </li>
+      <li className="flex items-center gap-1.5">
+        <Headphones className="size-3.5 text-violet-200" /> Solo day (one player rates)
+      </li>
+      <li className="flex items-center gap-1.5">
+        <Gavel className="size-3.5 text-gold" /> Guest judge day
       </li>
       <li className="flex items-center gap-1.5">
         <Trophy className="size-3.5 text-gold" /> Winner decided
