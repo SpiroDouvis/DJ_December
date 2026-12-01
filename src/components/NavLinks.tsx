@@ -15,12 +15,12 @@ const LINKS = [
   { href: "/test", label: "Test", icon: FlaskConical, test: true },
 ];
 
-export function NavLinks({ isAdmin, canTest }: { isAdmin: boolean; canTest: boolean }) {
+export function NavLinks({ isAdmin, canTest, isJudge = false }: { isAdmin: boolean; canTest: boolean; isJudge?: boolean }) {
   const path = usePathname();
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <nav className="isolate flex items-center gap-1 rounded-full border bg-background/40 p-1">
-      {LINKS.filter((l) => (!l.admin || isAdmin) && (!l.test || canTest)).map(({ href, label, icon: Icon }) => (
+      {LINKS.filter((l) => (isJudge ? l.href === "/" : (!l.admin || isAdmin) && (!l.test || canTest))).map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
           href={href}
