@@ -1,6 +1,6 @@
-import { ExternalLink, Music } from "lucide-react";
+import { ExternalLink, Music, Search } from "lucide-react";
 import type { Song } from "@/lib/data";
-import { embedUrl, type Service } from "@/lib/music";
+import { embedUrl, listenLink, SERVICE_NAMES, type Service } from "@/lib/music";
 import { cn } from "@/lib/utils";
 
 export function SongCard({
@@ -18,6 +18,8 @@ export function SongCard({
 }) {
   const player = embedUrl(song, service);
   const isApple = player?.includes("embed.music.apple.com");
+  const mine = listenLink(song, service);
+  const other = listenLink(song, service === "spotify" ? "apple" : "spotify");
   return (
     <article
       className={cn(
@@ -52,21 +54,33 @@ export function SongCard({
           title={`${song.title} player`}
         />
       ) : null}
-      <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-        {song.spotifyUrl ? (
-          <a href={song.spotifyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-violet-200 hover:text-white">
-            Spotify <ExternalLink className="size-3" />
+      <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+        <a
+          href={mine.url}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-3 py-1 font-medium text-violet-100 no-underline transition-colors hover:bg-primary/35 hover:text-white"
+        >
+          {mine.exact ? (
+            <>
+              Open in {SERVICE_NAMES[mine.service]} <ExternalLink className="size-3" />
+            </>
+          ) : (
+            <>
+              Search {SERVICE_NAMES[mine.service]} <Search className="size-3" />
+            </>
+          )}
+        </a>
+        {other.exact ? (
+          <a href={other.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-white">
+            {SERVICE_NAMES[other.service]} <ExternalLink className="size-3" />
           </a>
-        ) : (
-          <span className="text-muted-foreground">Not on Spotify</span>
-        )}
-        {song.appleMusicUrl ? (
-          <a href={song.appleMusicUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-violet-200 hover:text-white">
-            Apple Music <ExternalLink className="size-3" />
-          </a>
-        ) : (
-          <span className="text-muted-foreground">Not on Apple Music</span>
-        )}
+        ) : null}
+        {!mine.exact ? (
+          <span className="w-full text-muted-foreground">
+            Not matched on {SERVICE_NAMES[mine.service]} yet, so this searches for it.
+          </span>
+        ) : null}
       </p>
       {children}
     </article>
