@@ -2,12 +2,15 @@ import Link from "next/link";
 import type { Game, Me } from "@/lib/data";
 import { dayOutcome, shuffledForDisplay, type DayOutcome, type RoundStatus } from "@/lib/game";
 import { dayHref } from "@/lib/calendar";
+import { hallOfFame } from "@/lib/hallOfFame";
 import { formatDate } from "@/lib/time";
-import { Hourglass, Trophy } from "lucide-react";
+import { Award, Hourglass, Trophy } from "lucide-react";
 import { ResultBanner, RevealRow, RevealRows, Stagger, StaggerItem, ThemeReveal } from "./motion";
 import { RatingForm } from "./RatingForm";
 import { SongCard } from "./SongCard";
+import { SongEmotes } from "./SongEmotes";
 import { WinConfetti } from "./WinConfetti";
+import { Badge } from "./ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Table, TableHead, TableHeader, TableRow } from "./ui/table";
 
@@ -85,13 +88,16 @@ export function OpenRound({ game, me, status }: { game: Game; me: Me; status: Ro
             <StaggerItem key={s.id}>
               <SongCard song={song} service={me.service} label={`Song ${i + 1}`}>
                 {rates ? <RatingForm submissionId={s.id} current={myScore(s.id)} /> : null}
+                <SongEmotes game={game} me={me} submission={s} />
               </SongCard>
             </StaggerItem>
           );
         })}
         {mine && game.songs.get(mine.songId) ? (
           <StaggerItem>
-            <SongCard song={game.songs.get(mine.songId)!} service={me.service} label="Your song" />
+            <SongCard song={game.songs.get(mine.songId)!} service={me.service} label="Your song">
+              <SongEmotes game={game} me={me} submission={mine} />
+            </SongCard>
           </StaggerItem>
         ) : null}
       </Stagger>
@@ -118,6 +124,11 @@ export function RoundResults({
     game.ratings.find((r) => r.raterId === raterId && r.submissionId === submissionId)?.score;
   const tie = status.leaders.length > 1;
   const isWinningRound = outcome.winner !== null && outcome.current === status;
+  const famous = new Set(
+    hallOfFame([outcome], game.ratings)
+      .filter((e) => e.round === status.round)
+      .map((e) => e.submission.id),
+  );
 
   return (
     <Card>
@@ -201,7 +212,17 @@ export function RoundResults({
                 service={me.service}
                 highlight={r.rank === 1 && isWinningRound}
                 label={`#${r.rank} · ${nameOf(r.submission.playerId)}`}
-              />
+              >
+                {famous.has(r.submission.id) ? (
+                  <Link href="/hall-of-fame" className="mt-2 w-fit no-underline">
+                    <Badge variant="gold">
+                      <Award />
+                      Hall of Fame
+                    </Badge>
+                  </Link>
+                ) : null}
+                <SongEmotes game={game} me={me} submission={r.submission} />
+              </SongCard>
             </StaggerItem>
           ) : null;
         })}

@@ -32,6 +32,13 @@ the highest total wins the day.
 - The Stats tab shows wins, average ratings given and received, a grid of who rates whom,
   and each player's biggest fan and toughest critic. Only revealed days count.
 
+- The Hall of Fame tab collects every song that averaged 8.5 or higher from everyone who rated
+  it. Songs get in automatically when their day's results come out, tiebreak songs included.
+
+- Tap the smiley under any song to react with an emote (🔥 🐐 🕺 😭 💀 and more). Tap a chip to
+  add or take back yours, and hover it to see who sent it. You can't react to your own song, so
+  reactions never give away whose song is whose before the reveal.
+
 ## Stack
 
 - [Next.js](https://nextjs.org) (App Router), deployed to Netlify or Vercel.
