@@ -2,8 +2,8 @@ import { CalendarGrid, type CalendarCell, type CalendarMonthView, type PoolIdea 
 import { DayPanel, DayRounds } from "@/components/DayPanel";
 import { ScrollIntoView } from "@/components/ScrollIntoView";
 import { calendarMonths, dayFlag, owesOn } from "@/lib/calendar";
-import { loadGame, requireMe } from "@/lib/data";
-import { dayOutcome } from "@/lib/game";
+import { loadGame, requirePlayer } from "@/lib/data";
+import { outcomeOn, votingOn } from "@/lib/game";
 import { daysByIdea } from "@/lib/themes";
 import { isGameDate, seasonDates } from "@/lib/time";
 
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
   const { day } = await searchParams;
-  const me = await requireMe();
+  const me = await requirePlayer();
   const game = await loadGame();
   const dates = seasonDates(game.season);
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
@@ -21,7 +21,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
   const cellFor = (date: string): CalendarCell => {
     const opened = date <= game.today;
-    const outcome = opened ? dayOutcome(date, game.players, game.submissions, game.ratings) : null;
+    const outcome = opened ? outcomeOn(game, date) : null;
+    const voting = outcome?.voting ?? votingOn(date, game);
     const owes = outcome ? owesOn(outcome, me.id) : { song: false, ratings: 0 };
     const flag = dayFlag(date, game.today, owes);
     const queued = game.submissions.filter((s) => s.date === date && s.round === 1);
@@ -46,6 +47,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             ? "tiebreak"
             : "waiting",
       winner: outcome?.winner ? nameOf(outcome.winner.playerId) : null,
+      special:
+        voting.kind === "solo"
+          ? { kind: "solo", label: voting.player.id === me.id ? "Your solo day" : `Solo: ${voting.player.name}` }
+          : voting.kind === "judges"
+            ? { kind: "judges", label: `Judged by ${voting.judges.map((j) => j.name).join(" & ")}` }
+            : null,
       queued: !opened && queued.some((s) => s.playerId === me.id),
       queuedCount: opened ? 0 : queued.length,
     };

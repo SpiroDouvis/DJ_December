@@ -1,6 +1,6 @@
 // Pure helpers for admin test rounds: the stand-in songs fake players send, and
 // working out which songs and ratings the simulator should fill in.
-import { dayOutcome, owedDates, type Player, type Rating, type Submission } from "./game";
+import { outcomeOn, owedDates, soloDays, type GameState } from "./game";
 import type { GameDate } from "./time";
 
 /**
@@ -52,20 +52,17 @@ export type PlannedRating = { submissionId: string; raterId: string };
  * Songs the given players still owe on open days: missed main-round songs and
  * tiebreak songs for rounds being played now.
  */
-export function planSongs(
-  playerIds: string[],
-  open: GameDate[],
-  players: Player[],
-  submissions: Submission[],
-  ratings: Rating[],
-): PlannedSong[] {
+export function planSongs(playerIds: string[], open: GameDate[], state: GameState): PlannedSong[] {
   const ids = new Set(playerIds);
   const planned: PlannedSong[] = [];
+  const solo = soloDays(state.specials);
   for (const id of playerIds) {
-    for (const date of owedDates(id, open, players, submissions)) planned.push({ playerId: id, date, round: 1 });
+    for (const date of owedDates(id, open, state.players, state.submissions, solo)) {
+      planned.push({ playerId: id, date, round: 1 });
+    }
   }
   for (const date of open) {
-    const current = dayOutcome(date, players, submissions, ratings).current;
+    const current = outcomeOn(state, date).current;
     if (current.round === 1) continue;
     for (const p of current.missingSongs) {
       if (ids.has(p.id)) planned.push({ playerId: p.id, date, round: current.round });
@@ -74,19 +71,13 @@ export function planSongs(
   return planned;
 }
 
-/** Ratings the given players still owe in rounds being played on open days. */
-export function planRatings(
-  playerIds: string[],
-  open: GameDate[],
-  players: Player[],
-  submissions: Submission[],
-  ratings: Rating[],
-): PlannedRating[] {
+/** Ratings the given players (or guest judges) still owe in rounds being played on open days. */
+export function planRatings(playerIds: string[], open: GameDate[], state: GameState): PlannedRating[] {
   const ids = new Set(playerIds);
-  const done = new Set(ratings.map((r) => `${r.raterId}:${r.submissionId}`));
+  const done = new Set(state.ratings.map((r) => `${r.raterId}:${r.submissionId}`));
   const planned: PlannedRating[] = [];
   for (const date of open) {
-    const current = dayOutcome(date, players, submissions, ratings).current;
+    const current = outcomeOn(state, date).current;
     if (current.revealed) continue;
     for (const rater of current.raters) {
       if (!ids.has(rater.id)) continue;

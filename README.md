@@ -32,6 +32,16 @@ the highest total wins the day.
   queue a song for it (it goes in when the day opens). Giving a day a new theme drops
   songs already queued for it.
 
+- **Solo days**: an admin can make a day one player's solo day from the Calendar. That
+  player doesn't send a song; everyone else sends one for them, and the solo player is the
+  only one who rates. Ties go to a tiebreak that the solo player rates again.
+
+- **Guest judges**: admins add guest judges (people who aren't players) on the Admin page,
+  then bring them in on a day from the Calendar. On a judge day every player sends a song
+  as usual, but only the judges rate, and with several judges the average of their
+  ratings decides it. Judges sign in with Google like players (add them as Google OAuth
+  test users too) and only see the days they judge.
+
 - The Stats tab shows wins, average ratings given and received, a grid of who rates whom,
   and each player's biggest fan and toughest critic. Only revealed days count.
 

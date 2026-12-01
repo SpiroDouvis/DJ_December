@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authClient, dataClient } from "./supabase/server";
 import { adminEmails } from "./supabase/env";
-import type { Player, Rating, Submission } from "./game";
+import { soloDays, type DaySpecial, type Player, type Rating, type Submission } from "./game";
 import type { Service } from "./music";
 import type { DayThemeRow, ThemeRow } from "./themes";
 import { gameDateOf, openDates, seasonFromEnv, type GameDate, type Season } from "./time";
@@ -16,6 +16,8 @@ export type PlayerRow = {
   is_admin: boolean;
   service: Service;
   joined_on: string;
+  /** "judge" for guest judges, who rate on their days but never send songs. */
+  role: "player" | "judge";
 };
 
 export type Song = {
@@ -126,6 +128,13 @@ export const requireMe = cache(async (): Promise<Me> => {
   return data as PlayerRow;
 });
 
+/** A player, not a guest judge. Judges only have the Today page, so they go there. */
+export async function requirePlayer(): Promise<Me> {
+  const me = await requireMe();
+  if (me.role === "judge") redirect("/");
+  return me;
+}
+
 export async function requireAdmin(): Promise<Me> {
   const me = await requireMe();
   if (!me.is_admin) redirect("/");
@@ -143,8 +152,16 @@ export type Game = {
   season: Season;
   today: GameDate;
   open: GameDate[];
+  /** People who send songs. Guest judges aren't in here. */
   players: Player[];
   playerRows: PlayerRow[];
+  /** Guest judges. */
+  judges: Player[];
+  judgeRows: PlayerRow[];
+  /** Solo and guest judge setups by day. Normal days aren't in it. */
+  specials: Map<GameDate, DaySpecial>;
+  /** Each day's solo player, for owedDates. */
+  solo: Map<GameDate, string>;
   submissions: Submission[];
   ratings: Rating[];
   songs: Map<string, Song>;
@@ -163,22 +180,44 @@ async function loadDayThemes(): Promise<Map<GameDate, DayThemeRow>> {
   );
 }
 
+async function loadSpecials(): Promise<Map<GameDate, DaySpecial>> {
+  const db = await gameDb();
+  const [solo, judges] = await Promise.all([
+    db.from("solo_days").select("game_date, player_id"),
+    db.from("judge_days").select("game_date, judge_id"),
+  ]);
+  if (solo.error) throw solo.error;
+  if (judges.error) throw judges.error;
+  const specials = new Map<GameDate, DaySpecial>();
+  const of = (date: GameDate) => {
+    if (!specials.has(date)) specials.set(date, { soloPlayerId: null, judgeIds: [] });
+    return specials.get(date)!;
+  };
+  for (const r of solo.data) of(r.game_date).soloPlayerId = r.player_id;
+  for (const r of judges.data) of(r.game_date).judgeIds.push(r.judge_id);
+  return specials;
+}
+
 /** Everything in the game. A season is at most a few thousand rows, so we load it all. */
 export async function loadGame(): Promise<Game> {
   const db = await gameDb();
-  const [players, submissions, ratings, songs, pool, dayThemeRows] = await Promise.all([
+  const [players, submissions, ratings, songs, pool, dayThemeRows, specials] = await Promise.all([
     db.from("players").select("*").order("display_name"),
     db.from("submissions").select("id, player_id, game_date, round, song_id"),
     db.from("ratings").select("submission_id, rater_id, score"),
     db.from("songs").select("id, title, artist, artwork_url, spotify_url, apple_music_url"),
     db.from("themes").select("id, text, submitted_by, created_at").order("created_at", { ascending: false }),
     loadDayThemes(),
+    loadSpecials(),
   ]);
   if (pool.error) throw pool.error;
   for (const r of [players, submissions, ratings, songs]) if (r.error) throw r.error;
 
   const { season, today } = await gameClock();
-  const playerRows = players.data as PlayerRow[];
+  const everyone = (players.data as PlayerRow[]).map((p) => ({ ...p, role: p.role ?? "player" }));
+  const playerRows = everyone.filter((p) => p.role !== "judge");
+  const judgeRows = everyone.filter((p) => p.role === "judge");
+  const asPlayer = (p: PlayerRow): Player => ({ id: p.id, name: p.display_name, joinedOn: p.joined_on });
   const open = openDates(season, today);
   const themePool: ThemeRow[] = pool.data.map((t) => ({
     id: t.id,
@@ -196,7 +235,11 @@ export async function loadGame(): Promise<Game> {
     dayThemeRows,
     themePool,
     playerRows,
-    players: playerRows.map((p) => ({ id: p.id, name: p.display_name, joinedOn: p.joined_on })),
+    players: playerRows.map(asPlayer),
+    judgeRows,
+    judges: judgeRows.map(asPlayer),
+    specials,
+    solo: soloDays(specials),
     submissions: submissions.data!.map((s) => ({
       id: s.id,
       playerId: s.player_id,

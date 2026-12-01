@@ -61,7 +61,7 @@ export default async function GameLayout({ children }: { children: React.ReactNo
           <div className="ml-auto md:self-start">
             <UserMenu name={me.display_name} service={me.service} />
           </div>
-          <NavLinks isAdmin={me.is_admin} canTest={real.is_admin} />
+          <NavLinks isAdmin={me.is_admin} canTest={real.is_admin} isJudge={me.role === "judge"} />
         </div>
       </header>
       <main className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:py-8">{children}</main>
