@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { CalendarDays, ChartColumn, Disc3, FlaskConical, Lightbulb, Shield } from "lucide-react";
+import { Award, CalendarDays, ChartColumn, Disc3, FlaskConical, Lightbulb, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/ideas", label: "Ideas", icon: Lightbulb },
   { href: "/stats", label: "Stats", icon: ChartColumn },
+  { href: "/hall-of-fame", label: "Hall of Fame", icon: Award },
   { href: "/admin", label: "Admin", icon: Shield, admin: true },
   { href: "/test", label: "Test", icon: FlaskConical, test: true },
 ];

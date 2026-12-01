@@ -6,6 +6,7 @@ import { authClient, dataClient } from "./supabase/server";
 import { adminEmails } from "./supabase/env";
 import { soloDays, type DaySpecial, type Player, type Rating, type Submission } from "./game";
 import type { Service } from "./music";
+import type { Reaction } from "./reactions";
 import type { DayThemeRow, ThemeRow } from "./themes";
 import { gameDateOf, openDates, seasonFromEnv, type GameDate, type Season } from "./time";
 
@@ -170,7 +171,22 @@ export type Game = {
   /** Every saved day theme row, including which pool idea it came from. */
   dayThemeRows: Map<GameDate, DayThemeRow>;
   themePool: ThemeRow[];
+  /** Emote reactions on songs. */
+  reactions: Reaction[];
 };
+
+/**
+ * Every emote reaction. Before the reactions migration has been run the table
+ * doesn't exist, so that reads as no reactions rather than breaking every page.
+ */
+async function loadReactions(): Promise<Reaction[]> {
+  const { data, error } = await (await gameDb()).from("reactions").select("submission_id, player_id, emote, created_at").order("created_at");
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") return [];
+    throw error;
+  }
+  return data.map((r) => ({ submissionId: r.submission_id, playerId: r.player_id, emote: r.emote }));
+}
 
 async function loadDayThemes(): Promise<Map<GameDate, DayThemeRow>> {
   const { data, error } = await (await gameDb()).from("day_themes").select("game_date, theme_text, theme_id");
@@ -201,7 +217,7 @@ async function loadSpecials(): Promise<Map<GameDate, DaySpecial>> {
 /** Everything in the game. A season is at most a few thousand rows, so we load it all. */
 export async function loadGame(): Promise<Game> {
   const db = await gameDb();
-  const [players, submissions, ratings, songs, pool, dayThemeRows, specials] = await Promise.all([
+  const [players, submissions, ratings, songs, pool, dayThemeRows, specials, reactions] = await Promise.all([
     db.from("players").select("*").order("display_name"),
     db.from("submissions").select("id, player_id, game_date, round, song_id"),
     db.from("ratings").select("submission_id, rater_id, score"),
@@ -209,6 +225,7 @@ export async function loadGame(): Promise<Game> {
     db.from("themes").select("id, text, submitted_by, created_at").order("created_at", { ascending: false }),
     loadDayThemes(),
     loadSpecials(),
+    loadReactions(),
   ]);
   if (pool.error) throw pool.error;
   for (const r of [players, submissions, ratings, songs]) if (r.error) throw r.error;
@@ -234,6 +251,7 @@ export async function loadGame(): Promise<Game> {
     themes,
     dayThemeRows,
     themePool,
+    reactions,
     playerRows,
     players: playerRows.map(asPlayer),
     judgeRows,

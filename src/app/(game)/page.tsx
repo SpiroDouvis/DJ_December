@@ -2,6 +2,7 @@ import Link from "next/link";
 import { JudgeHome } from "@/components/JudgeHome";
 import { OpenRound, roundLabel, ThemeLine, VotingNote } from "@/components/DayView";
 import { SongCard } from "@/components/SongCard";
+import { SongEmotes } from "@/components/SongEmotes";
 import { SubmitSongForm } from "@/components/SubmitSongForm";
 import { Stagger, StaggerItem } from "@/components/motion";
 import { Badge } from "@/components/ui/badge";
@@ -120,7 +121,9 @@ export default async function Home() {
               <span className="text-muted-foreground">Your song for today:</span>
             </p>
             <div className="max-w-md">
-              <SongCard song={todaysSong} service={me.service} label="Your song" />
+              <SongCard song={todaysSong} service={me.service} label="Your song">
+                <SongEmotes game={game} me={me} submission={todays} />
+              </SongCard>
             </div>
             {!todaysRated ? (
               <details className="group rounded-lg border bg-background/30 px-4 py-2 open:pb-4">
