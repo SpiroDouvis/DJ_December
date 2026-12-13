@@ -5,7 +5,28 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
 
-export function RatingForm({ submissionId, current }: { submissionId: string; current?: number }) {
+export function RatingForm({
+  submissionId,
+  current,
+  locked = false,
+}: {
+  submissionId: string;
+  current?: number;
+  /** Locked-in ratings can't change, so they show as a badge. */
+  locked?: boolean;
+}) {
+  if (locked && current !== undefined) {
+    return (
+      <p className="mt-3 flex items-center gap-2 border-t pt-3 text-sm text-muted-foreground">
+        <Star className="size-4 text-violet-300" aria-hidden />
+        Locked in
+        <Badge variant="success" className="ml-auto">
+          <Check />
+          {current.toFixed(1)}
+        </Badge>
+      </p>
+    );
+  }
   return (
     <form action={rateSong} className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
       <input type="hidden" name="submissionId" value={submissionId} />

@@ -14,6 +14,7 @@ import {
   FAKE_NAMES,
   MAX_TEST_DAYS,
   MAX_TEST_PLAYERS,
+  planLocks,
   planRatings,
   planSongs,
   simulatedScore,
@@ -302,6 +303,15 @@ async function simulateUnsafe(_prev: FormState, form: FormData): Promise<FormSta
       );
       if (error) throw error;
       ratings = planned.length;
+      game = await loadGame();
+    }
+    // Simulated solo and guest judge raters lock in as soon as they've rated everything.
+    const locks = planLocks(ids, game.open, game);
+    if (locks.length > 0) {
+      const { error } = await db
+        .from("rating_locks")
+        .insert(locks.map((l) => ({ game_date: l.date, round: l.round, rater_id: l.raterId })));
+      if (error) throw error;
     }
   }
 

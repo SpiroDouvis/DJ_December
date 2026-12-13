@@ -50,7 +50,15 @@ the highest total wins the day.
   then bring them in on a day from the Calendar. On a judge day every player sends a song
   as usual, but only the judges rate, and with several judges the average of their
   ratings decides it. Judges sign in with Google like players (add them as Google OAuth
-  test users too) and only see the days they judge.
+  test users too). They rate on the days they judge, and can look at (but not change) the
+  Calendar and Stats.
+- **Lock-in**: on solo and guest judge days the rater's ratings are drafts until they press
+  "Lock in my ratings" and confirm. Only locked-in ratings count, and they can't change after.
+- **Playlist**: every song sent so far, day by day. Who sent a song stays hidden until that
+  day's results are out, and songs queued for later days aren't listed.
+- **Ranking by hand**: once a day's ratings are in, an admin can set its final ranking on the
+  Calendar. Their 1st place is the day's winner everywhere (wins, Stats, Hall of Fame), and
+  the gambling wheel closes for that day.
 
 - The Stats tab shows wins, average ratings given and received, a grid of who rates whom,
   and each player's biggest fan and toughest critic. Only revealed days count.

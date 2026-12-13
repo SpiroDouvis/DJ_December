@@ -67,7 +67,23 @@ export type GameState = {
   specials: Map<GameDate, DaySpecial>;
   /** Gambling wheel spins. */
   spins?: Spin[];
+  /**
+   * Rounds that solo and guest judge raters have locked in, as lockKey()s. On
+   * those days a rater's ratings are drafts until they lock in, and only count
+   * after. Null or missing means lock-in isn't set up, so every rating counts.
+   */
+  locks?: Set<string> | null;
+  /** Rankings an admin set by hand, by day: submission id to rank (1 is the winner). */
+  overrides?: Map<GameDate, Map<string, number>>;
 };
+
+/** How a rater's lock-in for one round is keyed. */
+export const lockKey = (date: GameDate, round: number, raterId: string) => `${date}:${round}:${raterId}`;
+
+/** Whether a day's raters have to lock in their ratings: solo and guest judge days do. */
+export function needsLockIn(voting: DayVoting, locks: Set<string> | null | undefined): boolean {
+  return voting.kind !== "normal" && locks != null;
+}
 
 /**
  * How a day is rated. A solo day only counts if its player is playing that day,
@@ -95,7 +111,10 @@ export function soloDays(specials: Map<GameDate, DaySpecial>): Map<GameDate, str
 
 /** Plays out a day with its solo or guest judge setup. */
 export function outcomeOn(state: GameState, date: GameDate): DayOutcome {
-  return dayOutcome(date, state.players, state.submissions, state.ratings, votingOn(date, state), state.spins ?? []);
+  return dayOutcome(date, state.players, state.submissions, state.ratings, votingOn(date, state), state.spins ?? [], {
+    locks: state.locks,
+    override: state.overrides?.get(date),
+  });
 }
 
 export const MIN_SCORE = 1;
@@ -171,6 +190,11 @@ export type RoundStatus = {
   results: SongResult[] | null;
   /** Submissions sharing the top total. More than one means another tiebreak. */
   leaders: Submission[];
+  /**
+   * Solo or guest judge raters who have rated every song but haven't locked in
+   * yet. Their ratings are still drafts, so they're in ratingsLeft too.
+   */
+  notLockedIn: Player[];
 };
 
 /**
@@ -244,6 +268,7 @@ export function roundStatus(
     revealed,
     results,
     leaders,
+    notLockedIn: [],
   };
 }
 
@@ -272,6 +297,13 @@ export type DayOutcome = {
   spins: Spin[];
   /** Points each player lost on this day from spins lost on earlier days, by player id. */
   penalties: Map<string, number>;
+  /** Whether this day's raters lock in their ratings (solo and guest judge days). */
+  lockIn: boolean;
+  /**
+   * The final ranking an admin set by hand, as submission id to rank, or null
+   * when the ratings decide. When set, its rank 1 song is the day's winner.
+   */
+  override: Map<string, number> | null;
 };
 
 export type Standing = {
@@ -299,8 +331,21 @@ export function dayOutcome(
   allRatings: Rating[],
   voting: DayVoting = NORMAL_DAY,
   allSpins: Spin[] = [],
+  extras: { locks?: Set<string> | null; override?: Map<string, number> } = {},
 ): DayOutcome {
   const players = playersInDay(date, allPlayers);
+  const lockIn = needsLockIn(voting, extras.locks);
+  const draftRatings = allRatings;
+  if (lockIn) {
+    // A solo or guest judge rater's ratings only count once they lock in that round.
+    const fixedIds = new Set(voting.kind === "solo" ? [voting.player.id] : voting.kind === "judges" ? voting.judges.map((j) => j.id) : []);
+    const roundOf = new Map(allSubmissions.filter((s) => s.date === date).map((s) => [s.id, s.round]));
+    allRatings = allRatings.filter((r) => {
+      if (!fixedIds.has(r.raterId)) return true;
+      const round = roundOf.get(r.submissionId);
+      return round === undefined || extras.locks!.has(lockKey(date, round, r.raterId));
+    });
+  }
   const rounds: RoundStatus[] = [];
   const fixedRaters = voting.kind === "solo" ? [voting.player] : voting.kind === "judges" ? voting.judges : null;
   const scoring: Scoring = voting.kind === "judges" ? "average" : "total";
@@ -324,6 +369,16 @@ export function dayOutcome(
       scoring,
       round === 1 ? penalties : undefined,
     );
+    if (lockIn && !status.revealed) {
+      const drafted = new Set(draftRatings.map((r) => `${r.raterId}:${r.submissionId}`));
+      status.notLockedIn = status.ratingsLeft
+        .map((x) => x.player)
+        .filter(
+          (p) =>
+            !extras.locks!.has(lockKey(date, round, p.id)) &&
+            status.submissions.every((s) => s.playerId === p.id || drafted.has(`${p.id}:${s.id}`)),
+        );
+    }
     rounds.push(status);
     if (!status.revealed || status.leaders.length < 2) break;
 
@@ -334,13 +389,53 @@ export function dayOutcome(
     raters = fixedRaters ?? (others.length > 0 ? others : tied);
   }
 
+  const override = validOverride(rounds[0], extras.override);
+  // An admin's ranking settles the day, so a tiebreak still being played stops.
+  if (override) while (rounds.length > 1 && !rounds.at(-1)!.revealed) rounds.pop();
+
   const current = rounds.at(-1)!;
   const roundWinner = current.revealed && current.leaders.length === 1 ? current.leaders[0] : null;
   const spins = allSpins.filter((s) => s.date === date).sort((a, b) => a.at.localeCompare(b.at));
-  const { winner, standings } = roundWinner
+  let { winner, standings } = roundWinner
     ? applySpins(roundWinner, rounds[0].results ?? [], spins)
-    : { winner: null, standings: [] };
-  return { date, players, rounds, current, winner, roundWinner, standings, spins, penalties, voting };
+    : { winner: null as Submission | null, standings: [] as Standing[] };
+  if (override) {
+    const main = rounds[0].results ?? [];
+    if (standings.length === 0) {
+      standings = main.map((r) => ({ submission: r.submission, base: r.total, bonus: 0, score: r.total }));
+    }
+    const rankOf = (s: Standing) => override.get(s.submission.id)!;
+    standings = [...standings].sort((a, b) => rankOf(a) - rankOf(b));
+    winner = standings[0].submission;
+  }
+  return { date, players, rounds, current, winner, roundWinner, standings, spins, penalties, voting, lockIn, override };
+}
+
+/**
+ * An admin's ranking, if it can apply: the main round's results are out, every
+ * main-round song has a rank, and exactly one song is ranked first.
+ */
+function validOverride(main: RoundStatus, override: Map<string, number> | undefined): Map<string, number> | null {
+  if (!override || override.size === 0 || !main.revealed || !main.results) return null;
+  const ranks = main.results.map((r) => override.get(r.submission.id));
+  if (ranks.some((r) => r === undefined || !Number.isInteger(r) || r < 1)) return null;
+  if (ranks.filter((r) => r === 1).length !== 1) return null;
+  return new Map(main.results.map((r) => [r.submission.id, override.get(r.submission.id)!]));
+}
+
+/**
+ * Checks a ranking an admin wants to set for a day's main round. Returns an
+ * error message, or null when it's fine.
+ */
+export function rankingProblem(submissionIds: string[], ranks: Map<string, number>): string | null {
+  if (submissionIds.length === 0) return "That day has no songs to rank.";
+  for (const id of submissionIds) {
+    const rank = ranks.get(id);
+    if (rank === undefined) return "Give every song a rank.";
+    if (!Number.isInteger(rank) || rank < 1 || rank > submissionIds.length) return "Ranks run from 1 to the number of songs.";
+  }
+  if (submissionIds.filter((id) => ranks.get(id) === 1).length !== 1) return "Exactly one song has to be ranked 1st: that's the day's winner.";
+  return null;
 }
 
 /**
@@ -382,6 +477,7 @@ export type SpinChance =
   | { kind: "not-playing" }
   | { kind: "spun"; spin: Spin }
   | { kind: "no-stakes" }
+  | { kind: "overridden" }
   | { kind: "can-spin"; penaltyDate: GameDate };
 
 export function spinChance(
@@ -390,9 +486,11 @@ export function spinChance(
   /** The day a loss would land on: see penaltyDateFor. */
   penaltyDate: GameDate | null,
 ): SpinChance {
-  if (!outcome.roundWinner) return { kind: "not-yet" };
   const spin = outcome.spins.find((s) => s.playerId === playerId);
   if (spin) return { kind: "spun", spin };
+  // An admin set this day's ranking by hand, so a spin can't change it.
+  if (outcome.override) return { kind: "overridden" };
+  if (!outcome.roundWinner) return { kind: "not-yet" };
   if (!outcome.standings.some((s) => s.submission.playerId === playerId)) return { kind: "not-playing" };
   if (!penaltyDate) return { kind: "no-stakes" };
   return { kind: "can-spin", penaltyDate };
