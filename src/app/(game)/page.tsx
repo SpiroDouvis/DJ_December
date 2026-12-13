@@ -210,7 +210,7 @@ export default async function Home() {
                       {game.songs.get(o.winner!.songId)?.title}&quot;
                     </span>
                   </span>
-                  {o.winner!.playerId !== o.roundWinner?.playerId ? (
+                  {!o.override && o.winner!.playerId !== o.roundWinner?.playerId ? (
                     <Badge variant="gold">
                       <Dices />
                       Stolen

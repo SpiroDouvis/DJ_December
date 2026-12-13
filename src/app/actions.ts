@@ -4,7 +4,7 @@ import { randomInt } from "node:crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { gameClock, gameDb, loadGame, outcomeOf, penaltyDateIn, requireAdmin, requireMe, requirePlayer } from "@/lib/data";
-import { isValidScore, outcomeOn, owedDates, spinChance, SPIN_WIN_PERCENT } from "@/lib/game";
+import { isValidScore, lockKey, outcomeOn, owedDates, rankingProblem, spinChance, SPIN_WIN_PERCENT } from "@/lib/game";
 import { resolveSong, SongLinkError } from "@/lib/music";
 import { gameChanged } from "@/lib/live";
 import { authClient } from "@/lib/supabase/server";
@@ -131,6 +131,13 @@ export async function rateSong(form: FormData) {
   if (!status) throw new Error("That round isn't being played.");
   if (!status.raters.some((p) => p.id === me.id)) throw new Error("You don't rate this round.");
   if (status.revealed) throw new Error("That round's results are already out.");
+  if (outcome.override) throw new Error("An admin has already set this day's ranking.");
+  if (outcome.lockIn && game.locks?.has(lockKey(submission.date, submission.round, me.id))) {
+    // Only a song that showed up after locking in can still get a first rating.
+    if (game.ratings.some((r) => r.submissionId === submissionId && r.raterId === me.id)) {
+      throw new Error("You've locked in your ratings for this round, so they can't change.");
+    }
+  }
 
   const { error } = await (await gameDb())
     .from("ratings")
@@ -140,6 +147,91 @@ export async function rateSong(form: FormData) {
     );
   if (error) throw error;
   await gameChanged();
+}
+
+/**
+ * Locks in a solo or guest judge rater's ratings for one round. Until then
+ * their ratings are drafts they can keep changing, and don't count. Once locked
+ * in they count and can't change. Every song has to be in and rated first.
+ */
+export async function lockInRatings(date: string, round: number): Promise<FormState> {
+  const me = await requireMe();
+  if (!isGameDate(date) || !Number.isInteger(round) || round < 1) return { error: "Unknown round." };
+  const game = await loadGame();
+  if (!game.open.includes(date)) return { error: "That day hasn't opened yet." };
+  const outcome = outcomeOn(game, date);
+  if (!outcome.lockIn) return { error: "Only solo and guest judge days need locking in." };
+  const status = outcome.rounds.find((r) => r.round === round);
+  if (!status || !status.raters.some((p) => p.id === me.id)) return { error: "You don't rate this round." };
+  if (status.revealed) return { error: "That round's results are already out." };
+  if (game.locks?.has(lockKey(date, round, me.id))) return { ok: "Already locked in." };
+  if (status.missingSongs.length > 0) {
+    return { error: "Some songs aren't in yet. Lock in once every song is here and rated." };
+  }
+  const unrated = status.submissions.filter(
+    (s) => s.playerId !== me.id && !game.ratings.some((r) => r.submissionId === s.id && r.raterId === me.id),
+  );
+  if (unrated.length > 0) {
+    return { error: `Rate every song first (${unrated.length} to go).` };
+  }
+
+  const { error } = await (await gameDb()).from("rating_locks").insert({ game_date: date, round, rater_id: me.id });
+  if (error) {
+    if (error.code === "23505") return { ok: "Already locked in." };
+    if (error.code === "42P01" || error.code === "PGRST205") {
+      return { error: "Lock-in isn't set up yet: an admin needs to run the lock-in migration." };
+    }
+    throw error;
+  }
+  await gameChanged();
+  return { ok: "Locked in. Your ratings count now." };
+}
+
+/**
+ * Sets a day's final ranking by hand, or (with clear) goes back to the ranking
+ * the ratings give. Admins only, once the day's main round results are out.
+ * Rank 1 is the day's winner, which wins, Stats and the Hall of Fame follow.
+ */
+export async function setDayRanking(_prev: FormState, form: FormData): Promise<FormState> {
+  await requireAdmin();
+  const date = String(form.get("date") ?? "");
+  if (!isGameDate(date)) return { error: "Unknown day." };
+  const game = await loadGame();
+  if (!game.open.includes(date)) return { error: "That day hasn't been played yet." };
+  const db = await gameDb();
+  const clearDay = async () => {
+    const { error } = await db.from("rank_overrides").delete().eq("game_date", date);
+    if (error && (error.code === "42P01" || error.code === "PGRST205")) {
+      return "Ranking overrides aren't set up yet: an admin needs to run the migration first.";
+    }
+    if (error) throw error;
+    return null;
+  };
+
+  if (form.get("clear") === "1") {
+    const problem = await clearDay();
+    if (problem) return { error: problem };
+    await gameChanged();
+    return { ok: `${formatDate(date)} is ranked by its ratings again.` };
+  }
+
+  const main = outcomeOn({ ...game, overrides: new Map() }, date).rounds[0];
+  if (!main.revealed) return { error: "The day's ratings have to be in before its ranking can be changed." };
+  const ids = main.submissions.map((s) => s.id);
+  const ranks = new Map(ids.map((id) => [id, Number(form.get(`rank:${id}`))]));
+  const problem = rankingProblem(ids, ranks);
+  if (problem) return { error: problem };
+
+  const clearProblem = await clearDay();
+  if (clearProblem) return { error: clearProblem };
+  const { error } = await db
+    .from("rank_overrides")
+    .insert(ids.map((id) => ({ game_date: date, submission_id: id, rank: ranks.get(id)! })));
+  if (error) throw error;
+  await gameChanged();
+  const winner = main.submissions.find((s) => ranks.get(s.id) === 1)!;
+  const name = game.players.find((p) => p.id === winner.playerId)?.name ?? "?";
+  return { ok: `Saved. ${name} wins ${formatDate(date)}.` };
 }
 
 export type SpinResult =
@@ -167,6 +259,8 @@ export async function spinWheel(date: string): Promise<SpinResult> {
       return { error: "You've already spun for that day." };
     case "no-stakes":
       return { error: "Every later day's results are out, so there's nothing left to bet." };
+    case "overridden":
+      return { error: "An admin set this day's ranking by hand, so the wheel is closed for it." };
   }
 
   const won = randomInt(100) < SPIN_WIN_PERCENT;
@@ -374,7 +468,7 @@ export async function clearDayTheme(date: string): Promise<FormState> {
 }
 
 export async function removeQueuedSong(form: FormData) {
-  const me = await requireMe();
+  const me = await requirePlayer();
   const date = String(form.get("date") ?? "");
   if (!isGameDate(date) || date <= (await gameClock()).today) {
     throw new Error("Only songs for days that haven't opened can be removed.");

@@ -1,6 +1,6 @@
 // Pure helpers for admin test rounds: the stand-in songs fake players send, and
 // working out which songs and ratings the simulator should fill in.
-import { outcomeOn, owedDates, soloDays, type GameState } from "./game";
+import { lockKey, outcomeOn, owedDates, soloDays, type GameState } from "./game";
 import type { GameDate } from "./time";
 
 /**
@@ -85,6 +85,27 @@ export function planRatings(playerIds: string[], open: GameDate[], state: GameSt
         if (s.playerId !== rater.id && !done.has(`${rater.id}:${s.id}`)) {
           planned.push({ submissionId: s.id, raterId: rater.id });
         }
+      }
+    }
+  }
+  return planned;
+}
+
+export type PlannedLock = { date: GameDate; round: number; raterId: string };
+
+/**
+ * Lock-ins the given solo or guest judge raters can make now: rounds where every
+ * song is in and they've rated all of them but haven't locked in.
+ */
+export function planLocks(playerIds: string[], open: GameDate[], state: GameState): PlannedLock[] {
+  const ids = new Set(playerIds);
+  const planned: PlannedLock[] = [];
+  for (const date of open) {
+    const outcome = outcomeOn(state, date);
+    if (!outcome.lockIn) continue;
+    for (const p of outcome.current.notLockedIn) {
+      if (ids.has(p.id) && !state.locks?.has(lockKey(date, outcome.current.round, p.id))) {
+        planned.push({ date, round: outcome.current.round, raterId: p.id });
       }
     }
   }

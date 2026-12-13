@@ -20,6 +20,16 @@ export async function toggleReaction(submissionId: string, emote: string): Promi
   if (!submission) return { error: "That song isn't in the game." };
   if (submission.player_id === me.id) return { error: "You can't react to your own song." };
   if (submission.game_date > (await gameClock()).today) return { error: "That song isn't out yet." };
+  if (me.role === "judge") {
+    // Guest judges can look around the whole game, but only react on days they judge.
+    const { count, error } = await db
+      .from("judge_days")
+      .select("game_date", { count: "exact", head: true })
+      .eq("game_date", submission.game_date)
+      .eq("judge_id", me.id);
+    if (error) throw error;
+    if (!count) return { error: "Guest judges can only react on the days they judge." };
+  }
 
   const key = { submission_id: submission.id, player_id: me.id, emote };
   const { data: removed, error: deleteError } = await db

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { outcomeOf, penaltyDateIn, type Game, type Me } from "@/lib/data";
 import {
   formatScore,
+  lockKey,
   shuffledForDisplay,
   spinChance,
   SPIN_WIN_PERCENT,
@@ -12,8 +13,9 @@ import {
 import { dayHref } from "@/lib/calendar";
 import { hallOfFame } from "@/lib/hallOfFame";
 import { formatDate } from "@/lib/time";
-import { Award, Dices, Gavel, Headphones, Hourglass, Trophy } from "lucide-react";
+import { Award, Dices, Gavel, Headphones, Hourglass, Lock, ShieldCheck, Trophy } from "lucide-react";
 import { ResultBanner, RevealRow, RevealRows, Stagger, StaggerItem, ThemeReveal } from "./motion";
+import { LockInButton } from "./LockInButton";
 import { RatingForm } from "./RatingForm";
 import { SongCard } from "./SongCard";
 import { SongEmotes } from "./SongEmotes";
@@ -88,9 +90,11 @@ export function VotingNote({ voting, meId }: { voting: DayVoting; meId: string }
 export function WaitingOn({ status }: { status: RoundStatus }) {
   if (status.revealed) return null;
   const songs = status.missingSongs.map((p) => p.name);
-  const raters = status.ratingsLeft.map(
-    (x) => `${x.player.name} (${x.count} ${x.count === 1 ? "rating" : "ratings"})`,
-  );
+  const unlocked = new Set(status.notLockedIn.map((p) => p.id));
+  const raters = status.ratingsLeft
+    .filter((x) => !unlocked.has(x.player.id))
+    .map((x) => `${x.player.name} (${x.count} ${x.count === 1 ? "rating" : "ratings"})`);
+  const locking = status.notLockedIn.map((p) => p.name);
   return (
     <div className="flex gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm">
       <Hourglass className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
@@ -98,7 +102,47 @@ export function WaitingOn({ status }: { status: RoundStatus }) {
         <strong className="text-warning">Waiting on</strong>
         {songs.length ? <p>No song yet: {names(songs)}</p> : null}
         {raters.length ? <p>Still rating: {names(raters)}</p> : null}
+        {locking.length ? <p>Rated everything, not locked in yet: {names(locking)}</p> : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Where a solo or guest judge rater stands with locking in a round: their
+ * ratings are drafts until they lock in, and only count after.
+ */
+function LockInPanel({ game, me, status }: { game: Game; me: Me; status: RoundStatus }) {
+  const toRate = status.submissions.filter((s) => s.playerId !== me.id);
+  const drafted = toRate.filter((s) => game.ratings.some((r) => r.submissionId === s.id && r.raterId === me.id));
+  if (game.locks?.has(lockKey(status.date, status.round, me.id))) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm">
+        <Lock className="size-4 text-success" aria-hidden />
+        <span>
+          <strong>Locked in.</strong> Your ratings count now.
+        </span>
+      </p>
+    );
+  }
+  const allIn = status.missingSongs.length === 0;
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-gold/40 bg-gold/5 px-3 py-3 text-sm">
+      <p className="flex gap-2">
+        <Lock className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+        <span>
+          Your ratings are drafts until you lock them in, so take your time and change them as much as you like. Nothing
+          counts until you lock in.
+          {!allIn
+            ? " You can lock in once every song is here."
+            : drafted.length < toRate.length
+              ? ` Rate ${toRate.length - drafted.length} more ${toRate.length - drafted.length === 1 ? "song" : "songs"}, then lock in.`
+              : ""}
+        </span>
+      </p>
+      {allIn && toRate.length > 0 && drafted.length === toRate.length ? (
+        <LockInButton date={status.date} round={status.round} count={toRate.length} />
+      ) : null}
     </div>
   );
 }
@@ -116,6 +160,8 @@ export function OpenRound({
   voting: DayVoting;
 }) {
   const rates = status.raters.some((p) => p.id === me.id);
+  const lockIn = rates && voting.kind !== "normal" && game.locks !== null;
+  const locked = lockIn && (game.locks?.has(lockKey(status.date, status.round, me.id)) ?? false);
   const mine = status.submissions.find((s) => s.playerId === me.id);
   const others = shuffledForDisplay(status.submissions.filter((s) => s.playerId !== me.id));
   const myScore = (submissionId: string) =>
@@ -125,13 +171,9 @@ export function OpenRound({
     <Card>
       <CardHeader>
         <CardTitle>
-          {me.role === "judge" ? (
-            title(status)
-          ) : (
-            <Link href={dayHref(status.date)} scroll={false} className="no-underline hover:text-violet-200">
-              {title(status)}
-            </Link>
-          )}
+          <Link href={dayHref(status.date)} scroll={false} className="no-underline hover:text-violet-200">
+            {title(status)}
+          </Link>
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -147,6 +189,7 @@ export function OpenRound({
         </p>
       ) : null}
       <WaitingOn status={status} />
+      {lockIn ? <LockInPanel game={game} me={me} status={status} /> : null}
       {others.length === 0 ? <p className="text-sm text-muted-foreground">No songs to rate yet.</p> : null}
       <Stagger className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {others.map((s, i) => {
@@ -155,7 +198,7 @@ export function OpenRound({
           return (
             <StaggerItem key={s.id}>
               <SongCard song={song} service={me.service} label={`Song ${i + 1}`}>
-                {rates ? <RatingForm submissionId={s.id} current={myScore(s.id)} /> : null}
+                {rates ? <RatingForm submissionId={s.id} current={myScore(s.id)} locked={locked} /> : null}
                 <SongEmotes game={game} me={me} submission={s} />
               </SongCard>
             </StaggerItem>
@@ -186,14 +229,22 @@ export function RoundResults({
   status: RoundStatus;
   outcome: DayOutcome;
 }) {
-  const results = status.results ?? [];
+  // The main round shows the admin's ranking when they set one.
+  const override = status.round === 1 ? outcome.override : null;
+  const results = override
+    ? [...(status.results ?? [])]
+        .map((r) => ({ ...r, rank: override.get(r.submission.id) ?? r.rank }))
+        .sort((a, b) => a.rank - b.rank)
+    : (status.results ?? []);
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
   const average = status.scoring === "average";
   const score = (raterId: string, submissionId: string) =>
     game.ratings.find((r) => r.raterId === raterId && r.submissionId === submissionId)?.score;
   const tie = status.leaders.length > 1;
   const isWinningRound = outcome.roundWinner !== null && outcome.current === status;
-  const stolen = outcome.winner && outcome.roundWinner && outcome.winner.playerId !== outcome.roundWinner.playerId;
+  const stolen =
+    !outcome.override && outcome.winner && outcome.roundWinner && outcome.winner.playerId !== outcome.roundWinner.playerId;
+  const decidedByAdmin = outcome.override !== null && outcome.current === status;
   const famous = new Set(
     hallOfFame([outcome], game.ratings)
       .filter((e) => e.round === status.round)
@@ -211,7 +262,18 @@ export function RoundResults({
       <CardContent className="flex flex-col gap-4">
       <ThemeLine theme={game.themes.get(status.date)} />
       <VotingNote voting={outcome.voting} meId={me.id} />
-      {tie ? (
+      {decidedByAdmin ? (
+        <>
+          <ResultBanner kind="win">
+            {nameOf(outcome.winner!.playerId)} wins {formatDate(status.date)}!
+          </ResultBanner>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <ShieldCheck className="size-4 text-violet-300" aria-hidden />
+            An admin set this day&apos;s final ranking by hand.
+          </p>
+          <WinConfetti id={`${status.date}:override:${outcome.winner!.id}`} />
+        </>
+      ) : tie ? (
         <ResultBanner kind="tie">
           Tie between {names(status.leaders.map((s) => nameOf(s.playerId)))}. On to a tiebreak!
         </ResultBanner>
@@ -291,6 +353,7 @@ export function RoundResults({
         Columns show the rating each {outcome.voting.kind === "judges" ? "guest judge" : "player"} gave
         {average ? ", and songs are ranked by the judges' average" : ""}.
         {results.some((r) => r.adjustment) ? " A lost spin on the wheel takes 1 off the next song's score." : ""}
+        {override ? " Ranks were set by an admin." : ""}
       </CardDescription>
 
       <Stagger className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -301,7 +364,7 @@ export function RoundResults({
               <SongCard
                 song={song}
                 service={me.service}
-                highlight={r.rank === 1 && isWinningRound}
+                highlight={r.rank === 1 && (isWinningRound || decidedByAdmin)}
                 label={`#${r.rank} · ${nameOf(r.submission.playerId)}`}
               >
                 {famous.has(r.submission.id) ? (
@@ -329,6 +392,14 @@ export function RoundResults({
  */
 export function GambleCard({ game, me, outcome }: { game: Game; me: Me; outcome: DayOutcome }) {
   if (!outcome.roundWinner || !outcome.winner) return null;
+  if (outcome.override) {
+    return outcome.spins.length ? (
+      <p className="text-sm text-muted-foreground">
+        An admin set {formatDate(outcome.date)}&apos;s ranking by hand, so the wheel is closed for it. Spins already
+        taken still count toward the next day.
+      </p>
+    ) : null;
+  }
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
   const chance = spinChance(me.id, outcome, penaltyDateIn(game, outcome.date));
   const spinOf = (playerId: string) => outcome.spins.find((s) => s.playerId === playerId);

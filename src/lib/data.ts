@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authClient, dataClient } from "./supabase/server";
 import { adminEmails } from "./supabase/env";
-import { outcomeOn, penaltyDateFor, soloDays, type DayOutcome, type DaySpecial, type Player, type Rating, type Spin, type Submission } from "./game";
+import { lockKey, outcomeOn, penaltyDateFor, soloDays, type DayOutcome, type DaySpecial, type Player, type Rating, type Spin, type Submission } from "./game";
 import type { Service } from "./music";
 import type { Reaction } from "./reactions";
 import type { DayThemeRow, ThemeRow } from "./themes";
@@ -129,7 +129,7 @@ export const requireMe = cache(async (): Promise<Me> => {
   return data as PlayerRow;
 });
 
-/** A player, not a guest judge. Judges only have the Today page, so they go there. */
+/** A player, not a guest judge. Judges can't use this page, so they go to Today. */
 export async function requirePlayer(): Promise<Me> {
   const me = await requireMe();
   if (me.role === "judge") redirect("/");
@@ -167,6 +167,10 @@ export type Game = {
   ratings: Rating[];
   /** Every gambling wheel spin. */
   spins: Spin[];
+  /** Solo and guest judge lock-ins, as lockKey()s. Null until the lock-in migration has been run. */
+  locks: Set<string> | null;
+  /** Rankings admins set by hand: by day, submission id to rank. */
+  overrides: Map<GameDate, Map<string, number>>;
   songs: Map<string, Song>;
   /** Each day's theme, past and future: everyone sees them on the calendar. Days without one aren't in it. */
   themes: Map<GameDate, string>;
@@ -211,6 +215,37 @@ async function loadSpins(): Promise<Spin[]> {
   }));
 }
 
+const missingTable = (code: string | undefined) => code === "42P01" || code === "PGRST205";
+
+/**
+ * Every solo and guest judge lock-in. Before the lock-in migration has been run
+ * the table doesn't exist, so that reads as null: lock-in is off and every
+ * rating counts, as it did before.
+ */
+async function loadLocks(): Promise<Set<string> | null> {
+  const { data, error } = await (await gameDb()).from("rating_locks").select("game_date, round, rater_id");
+  if (error) {
+    if (missingTable(error.code)) return null;
+    throw error;
+  }
+  return new Set(data.map((l) => lockKey(l.game_date, l.round, l.rater_id)));
+}
+
+/** Rankings admins set by hand. None before the migration has been run. */
+async function loadOverrides(): Promise<Map<GameDate, Map<string, number>>> {
+  const overrides = new Map<GameDate, Map<string, number>>();
+  const { data, error } = await (await gameDb()).from("rank_overrides").select("game_date, submission_id, rank");
+  if (error) {
+    if (missingTable(error.code)) return overrides;
+    throw error;
+  }
+  for (const o of data) {
+    if (!overrides.has(o.game_date)) overrides.set(o.game_date, new Map());
+    overrides.get(o.game_date)!.set(o.submission_id, o.rank);
+  }
+  return overrides;
+}
+
 async function loadDayThemes(): Promise<Map<GameDate, DayThemeRow>> {
   const { data, error } = await (await gameDb()).from("day_themes").select("game_date, theme_text, theme_id");
   if (error) throw error;
@@ -240,7 +275,7 @@ async function loadSpecials(): Promise<Map<GameDate, DaySpecial>> {
 /** Everything in the game. A season is at most a few thousand rows, so we load it all. */
 export async function loadGame(): Promise<Game> {
   const db = await gameDb();
-  const [players, submissions, ratings, spins, songs, pool, dayThemeRows, specials, reactions] = await Promise.all([
+  const [players, submissions, ratings, spins, songs, pool, dayThemeRows, specials, reactions, locks, overrides] = await Promise.all([
     db.from("players").select("*").order("display_name"),
     db.from("submissions").select("id, player_id, game_date, round, song_id"),
     db.from("ratings").select("submission_id, rater_id, score"),
@@ -250,6 +285,8 @@ export async function loadGame(): Promise<Game> {
     loadDayThemes(),
     loadSpecials(),
     loadReactions(),
+    loadLocks(),
+    loadOverrides(),
   ]);
   if (pool.error) throw pool.error;
   for (const r of [players, submissions, ratings, songs]) if (r.error) throw r.error;
@@ -295,6 +332,8 @@ export async function loadGame(): Promise<Game> {
       score: Number(r.score),
     })),
     spins,
+    locks,
+    overrides,
     songs: new Map(
       songs.data!.map((s) => [
         s.id,

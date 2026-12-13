@@ -7,6 +7,7 @@ import { outcomeOn, owedDates, votingOn } from "@/lib/game";
 import { daysByIdea } from "@/lib/themes";
 import { formatDate } from "@/lib/time";
 import { DaySpecialPicker } from "./DaySpecialPicker";
+import { RankingOverrideForm, type RankableSong } from "./RankingOverrideForm";
 import { DayView, roundLabel, ThemeLine, VotingNote } from "./DayView";
 import { SongCard } from "./SongCard";
 import { SubmitSongForm } from "./SubmitSongForm";
@@ -44,7 +45,28 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
   const mineQueued = !opened ? queuedHere.find((s) => s.playerId === me.id) : undefined;
   const mineQueuedSong = mineQueued ? game.songs.get(mineQueued.songId) : undefined;
   const beforeJoin = date < me.joined_on;
+  // Guest judges only look: they never send or queue songs.
+  const isJudge = me.role === "judge";
+  const isAdmin = me.is_admin && !isJudge;
   const used = daysByIdea(game.dayThemeRows);
+
+  // What the admin's ranking control starts from: their own ranking, or the final standings.
+  let rankable: RankableSong[] = [];
+  if (isAdmin && outcome?.rounds[0].revealed) {
+    const main = outcome.rounds[0].results ?? [];
+    const order = outcome.standings.length ? outcome.standings.map((s) => s.submission.id) : null;
+    rankable = main.map((r) => {
+      const song = game.songs.get(r.submission.songId);
+      return {
+        submissionId: r.submission.id,
+        title: song?.title ?? "?",
+        artist: song?.artist ?? "",
+        sender: game.players.find((p) => p.id === r.submission.playerId)?.name ?? "?",
+        rank: outcome.override?.get(r.submission.id) ?? (order ? order.indexOf(r.submission.id) + 1 : r.rank),
+      };
+    });
+    rankable.sort((a, b) => a.rank - b.rank);
+  }
 
   let owedFirst: string | undefined;
   if (outcome && owes.song && outcome.current.round === 1) {
@@ -74,7 +96,7 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
         {theme ? <ThemeLine theme={theme} /> : <p className="text-sm text-muted-foreground">No theme this day.</p>}
         <VotingNote voting={voting} meId={me.id} />
 
-        {me.is_admin ? (
+        {isAdmin ? (
           <ThemePicker
             key={`${date}:${row?.themeId ?? row?.text ?? "none"}`}
             date={date}
@@ -84,7 +106,7 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
           />
         ) : null}
 
-        {me.is_admin ? (
+        {isAdmin ? (
           outcome?.winner ? (
             <p className="text-xs text-muted-foreground">This day has a winner, so who rates it can&apos;t change now.</p>
           ) : (
@@ -101,7 +123,16 @@ export function DayPanel({ game, me, date }: { game: Game; me: Me; date: string 
           )
         ) : null}
 
-        {beforeJoin ? (
+        {rankable.length > 0 ? (
+          <RankingOverrideForm
+            key={`${date}:${rankable.map((s) => `${s.submissionId}=${s.rank}`).join(",")}`}
+            date={date}
+            songs={rankable}
+            overridden={outcome?.override != null}
+          />
+        ) : null}
+
+        {isJudge ? null : beforeJoin ? (
           <p className="text-sm text-muted-foreground">You start playing on {formatDate(me.joined_on)}.</p>
         ) : !opened && mySolo ? null : !opened ? (
           mineQueuedSong ? (

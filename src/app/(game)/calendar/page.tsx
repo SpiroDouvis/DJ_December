@@ -2,7 +2,7 @@ import { CalendarGrid, type CalendarCell, type CalendarMonthView, type PoolIdea 
 import { DayPanel, DayRounds } from "@/components/DayPanel";
 import { ScrollIntoView } from "@/components/ScrollIntoView";
 import { calendarMonths, dayFlag, owesOn } from "@/lib/calendar";
-import { loadGame, requirePlayer } from "@/lib/data";
+import { loadGame, requireMe } from "@/lib/data";
 import { outcomeOn, votingOn } from "@/lib/game";
 import { daysByIdea } from "@/lib/themes";
 import { isGameDate, seasonDates } from "@/lib/time";
@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
   const { day } = await searchParams;
-  const me = await requirePlayer();
+  // Guest judges see the calendar read-only: no queueing, no themes, no setup.
+  const me = await requireMe();
+  const isJudge = me.role === "judge";
   const game = await loadGame();
   const dates = seasonDates(game.season);
   const nameOf = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
@@ -53,7 +55,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           : voting.kind === "judges"
             ? { kind: "judges", label: `Judged by ${voting.judges.map((j) => j.name).join(" & ")}` }
             : null,
-      queued: !opened && queued.some((s) => s.playerId === me.id),
+      queued: !opened && !isJudge && queued.some((s) => s.playerId === me.id),
       queuedCount: opened ? 0 : queued.length,
     };
   };
@@ -82,7 +84,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight">Calendar</h1>
         <p className="text-sm text-muted-foreground">
-          Tap a day to see its theme, queue a song for it, catch up on it, or see who won.
+          {isJudge
+            ? "Tap a day to see its theme, who's judging it, and who won."
+            : "Tap a day to see its theme, queue a song for it, catch up on it, or see who won."}
           {missed > 0 ? (
             <strong className="text-destructive">
               {" "}
@@ -91,7 +95,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           ) : null}
         </p>
       </div>
-      <CalendarGrid months={months} selected={selected} isAdmin={me.is_admin} pool={pool} />
+      <CalendarGrid months={months} selected={selected} isAdmin={me.is_admin && !isJudge} pool={pool} />
       {selected ? (
         picked ? (
           <ScrollIntoView key={selected}>
